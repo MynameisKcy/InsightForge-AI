@@ -40,15 +40,26 @@ async def _stream_with_heartbeat(sync_gen_factory, heartbeat: str, interval: flo
     # 线程异常载体
     error_box: list = []
 
+    def _enqueue(kind: str, value: object) -> bool:
+        try:
+            loop.call_soon_threadsafe(queue.put_nowait, (kind, value))
+        except RuntimeError:
+            # 事件循环可能在生产者投递时关闭。
+            if loop.is_closed():
+                return False
+            raise
+        return True
+
     def _producer():
         try:
             for chunk in sync_gen_factory():
-                loop.call_soon_threadsafe(queue.put_nowait, ("chunk", chunk))
+                if not _enqueue("chunk", chunk):
+                    break
         except Exception as e:  # 线程内异常推回主协程
             error_box.append(e)
             logger.error(f"_stream_with_heartbeat producer error: {e}\n{traceback.format_exc()}")
         finally:
-            loop.call_soon_threadsafe(queue.put_nowait, ("done", None))
+            _enqueue("done", None)
 
     # 把当前 contextvars（含 OTel trace 上下文）复制进后台线程：
     # 裸 Thread 不继承 contextvar，不复制则线程内所有 Span 会与请求根 Span 断链
