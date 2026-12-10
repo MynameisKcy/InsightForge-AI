@@ -28,7 +28,7 @@ def test_masked_hides_full_key(tmp_path):
     db.upsert("u1", {"llm_api_key": "fixture-key-0001",
                      "llm_model_name": "qwen-max"})
     masked = db.get_masked("u1")
-    assert masked["llm_api_key"].startswith("test-api-key-")
+    assert masked["llm_api_key"].startswith("tes****")
     assert masked["llm_api_key"].endswith("4213")  # 末尾4位可见
     assert "fixture-hidden" not in masked["llm_api_key"]  # 中间不可见
 
