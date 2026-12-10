@@ -7,6 +7,8 @@ agent/memory/is_disconnected 注入，覆盖端点测试够不着的分支——
 """
 import asyncio
 import json
+import threading
+from queue import Queue
 
 import pytest
 
@@ -175,24 +177,31 @@ def test_stream_pre_cancelled_skips_done_and_memory():
     assert not any("内容。" in line for line in out)
 
 
-# 断连场景：消费侧提前返回后测试 loop 关闭，而 api/sse.py 桥的生产者线程
-# 收尾会无条件再向队列 put（生产环境 uvicorn loop 常驻，永不触发）——
-# 该线程竞态警告是测试环境的固有现象，非被测代码缺陷。
-@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
-def test_stream_disconnect_on_heartbeat_cancels_and_aborts():
+@pytest.mark.parametrize("late_chunks", [(), ("延迟输出。",)], ids=["done-only", "late-chunk"])
+@pytest.mark.filterwarnings("error::pytest.PytestUnhandledThreadExceptionWarning")
+def test_stream_disconnect_on_heartbeat_cancels_and_aborts(late_chunks, caplog):
     mem = _FakeMemory()
     from utils.cancel_token import CancelToken
+
     cancel = CancelToken()
-    # 生产者先出一块然后阻塞，消费侧在心跳间隔检测断连
-    class _SlowAgent(_FakeAgent):
-        def execute_stream(self, *a, **k):
-            yield "唯一一块。"
-            import time
-            time.sleep(0.4)
+    release_producer = threading.Event()
+    producer_threads = Queue()
 
-    agent = _SlowAgent()
-    out = _stream(agent, mem, disconnected=True, cancel=cancel, interval=0.05)
+    def _pause_producer(_emitter):
+        producer_threads.put(threading.current_thread())
+        assert release_producer.wait(timeout=5)
 
+    agent = _FakeAgent(late_chunks, on_start=_pause_producer)
+    try:
+        out = _stream(agent, mem, disconnected=True, cancel=cancel, interval=0.05)
+    finally:
+        # _stream 返回时事件循环已关闭，此时才允许生产者投递。
+        release_producer.set()
+        worker = producer_threads.get(timeout=5)
+        worker.join(timeout=5)
+
+    assert not worker.is_alive()
+    assert "Event loop is closed" not in caplog.text
     assert not any("[DONE]" in line for line in out)
     assert mem.end_calls == []          # 断连不入记忆
     assert cancel.cancelled             # 已通知生产者止损
@@ -200,7 +209,6 @@ def test_stream_disconnect_on_heartbeat_cancels_and_aborts():
     assert "[KEEPALIVE]" not in "".join(out)
 
 
-@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
 def test_stream_disconnect_sampled_every_20_chunks():
     mem = _FakeMemory()
     from utils.cancel_token import CancelToken
