@@ -42,7 +42,7 @@ docker-compose up -d          # 或 ./scripts/deploy.sh（预检 + 60s 探活重
 | `./data` | `/app/data` | 数据集（CSV/Excel）与用户数据库 |
 | `./chroma_db` | `/app/chroma_db` | RAG 向量库 |
 | `./logs` | `/app/logs` | 运行日志 + 决策 JSONL + 基准结果 |
-| `./reports` | `/app/reports` | 生成的图表与报告 |
+| `./reports` | `/app/reports` | 按用户隔离的图表 / 报告 / 导出产物（需持久化卷） |
 
 ### 镜像要点
 

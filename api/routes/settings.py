@@ -10,7 +10,7 @@ import database.user_settings_db as usd
 from api import deps
 from api.auth import require_auth
 from api.errors import error_response
-from model.factory import reload_model_config
+from model.factory import ModelConfigurationError, reload_model_config, validate_user_model_endpoint
 from utils.logger_handler import logger
 
 router = APIRouter()
@@ -41,6 +41,8 @@ async def save_settings(request: Request, user=Depends(require_auth)):
         body = await request.json()
     except Exception:
         return error_response("请求体不是有效 JSON", 400)
+    if not isinstance(body, dict):
+        return error_response("请求体必须是 JSON 对象", 400)
     allowed = {"llm_api_key", "llm_model_name", "embedding_model_name", "llm_base_url",
                "llm_enable_thinking",
                "vector_db_host", "vector_db_port", "vector_db_collection",
@@ -51,17 +53,31 @@ async def save_settings(request: Request, user=Depends(require_auth)):
         v = cleaned["llm_enable_thinking"]
         cleaned["llm_enable_thinking"] = v if isinstance(v, bool) else \
             str(v).strip().lower() in ("true", "1", "yes", "on")
-    # 前端回传掩码值（含 ****）：不覆盖已存明文 key
-    if "****" in str(cleaned.get("llm_api_key", "")):
-        cleaned.pop("llm_api_key", None)
-        existing = usd.user_settings_db.get(user_id) or {}
-        if existing.get("llm_api_key"):
-            cleaned["llm_api_key"] = existing["llm_api_key"]
     try:
-        usd.user_settings_db.upsert(user_id, cleaned)
-        reload_model_config(user_id)            # 失效该用户模型缓存
-        deps._invalidate_user_agents(user_id)   # 丢弃该用户 Agent 实例，下次按新配置重建
+        existing = usd.user_settings_db.get(user_id) or {}
+        # upsert 替换整行，合并已存配置以维持地址和凭据的绑定。
+        new_key = cleaned.get("llm_api_key")
+        if isinstance(new_key, str) and "****" in new_key:
+            cleaned.pop("llm_api_key")
+            new_key = None
+        if new_key is not None and not isinstance(new_key, str):
+            return error_response("API Key 格式无效", 400)
+
+        settings = {**existing, **cleaned}
+        if "llm_base_url" in cleaned or "llm_api_key" in cleaned:
+            old_endpoint = (existing.get("llm_base_url") or "").strip().rstrip("/")
+            endpoint = validate_user_model_endpoint(settings.get("llm_base_url") or "")
+            if endpoint != old_endpoint and existing.get("llm_api_key") and "llm_api_key" not in cleaned:
+                return error_response("更换模型服务地址时，请重新填写 API Key", 400)
+            if endpoint and not (settings.get("llm_api_key") or "").strip():
+                return error_response("用户自定义模型地址需要自己的 API Key", 400)
+            settings["llm_base_url"] = endpoint
+        usd.user_settings_db.upsert(user_id, settings)
+        reload_model_config(user_id)
+        deps._invalidate_user_agents(user_id)
         return {"ok": True}
-    except Exception as e:
-        logger.exception("保存配置失败")
-        return error_response(f"保存失败: {e}", 500)
+    except ModelConfigurationError as exc:
+        return error_response(str(exc), 400)
+    except Exception as exc:
+        logger.error("保存配置失败 (%s)", type(exc).__name__)
+        return error_response("保存配置失败", 500)

@@ -22,7 +22,10 @@
 
 - "沙箱"是 **SQL 语句级 AST 校验**，非进程 / 容器 / 虚拟化隔离。查询通道带连接级资源上限（`config/agent.yml` `duckdb` 节：`memory_limit` 1GB / `threads` 2 经连接配置应用，`max_result_rows` 10000 超限报错喂 `_fix_sql` 自愈，`query_timeout_seconds` 30 由 watchdog `conn.interrupt()` 中断），可缓解但**非硬隔离**——磁盘占用（内存超限落盘临时文件）与进程级总量仍无上限。
 - RAG 跨会话记忆召回的 ChromaDB `memory` collection 采用 shared-collection + `user_id` owner 过滤（`include_public=False`），按用户隔离；**知识库向量库**（`rag/vector_store.py`）同样以 shared-collection + owner 过滤隔离（`PUBLIC_OWNER="system"` 公共知识对所有用户可见，存量分片经 `_migrate_legacy_owner` 迁移）；**图表知识库**（`rag/chart_knowledge.py`）`chart_archive` 表带 `owner_user_id` 列，写入记录归属、检索仅返回"自己 + 公共 system"、`clear_old_data` 仅清自己与公共的过期行，旧库打开即幂等迁移存量行为 system 公共。owner 解析统一走 contextvars（`utils/request_context.get_user_id()`），@tool 工具签名不暴露 user_id。
-- 无 CSRF token、无限流 / 登录防爆破、无 CORS 配置（同源）、无 CSP；图表 iframe 无 `sandbox` 属性；前端 XSS 防护为自研 `escapeHtml` + URL 协议白名单（未用 DOMPurify）。
+- 无 CSRF token；无限流 / 登录防爆破；无 CORS 配置（同源）；主页面无 CSP。图表 iframe 使用 `sandbox="allow-scripts"`（无 `allow-same-origin`），图表 HTML 响应附带沙箱 CSP 与 `Cache-Control: private, no-store`。前端 XSS 防护为自研 `escapeHtml` + URL 协议白名单（未用 DOMPurify）。
+- 产物隔离：图表/报告/导出文件落在 `reports/<kind>/<sha256(user_id)>/`，不提供 `/reports` 静态挂载，改由鉴权路由 `/reports/{artifact}` 校验归属后下发；旧路径、他人目录与符号链接路径一律拒绝。
+- 模型凭据绑定：用户自定义 `llm_base_url` 仅允许内置 DashScope/OpenAI 端点或运营者 `INSIGHTFORGE_ALLOWED_MODEL_ENDPOINTS` 白名单（仅 HTTPS、无凭据/查询串/片段）；自定义端点必须使用用户自己的 API Key，更换地址需重新填写；非 DashScope 运营网关使用独立的 `LLM_API_KEY`，不复用 `DASHSCOPE_API_KEY`。
+- 密钥门禁：pre-commit 与 CI 运行 `scripts/check_sensitive_paths.py`（拒绝跟踪 `.env*`、私钥、SQLite 等文件）并用 gitleaks 扫描工作树与增量提交；`.gitignore` / `.dockerignore` 同步覆盖密钥与数据库文件。
 - 客户端中断 SSE 后有**协作式服务端取消**（`utils/cancel_token.py`）：主协程检测到断连（心跳必检 / 每 20 chunk 抽检 `request.is_disconnected()`）即置 `CancelToken`，`ReactAgent` 流循环与 `PlannerAgent` 步骤边界轮询退出，`run_full_analysis` 工具不吞取消异常。**不抢占**：单次进行中的 LLM 调用仍会完成（无安全中断 API），取消发生在下一个边界。
 
 ### 功能层面

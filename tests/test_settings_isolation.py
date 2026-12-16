@@ -15,7 +15,7 @@ def test_user_a_invisible_to_b(tmp_path):
 
 def test_masked_does_not_leak_full_key_across_users(tmp_path):
     db = _fresh(tmp_path)
-    db.upsert("A", {"llm_api_key": "sk-secretaaa123456", "llm_model_name": "qwen-a"})
+    db.upsert("A", {"llm_api_key": "fixture-key-0001", "llm_model_name": "qwen-a"})
     # B 查不到 A 的配置（含掩码版）
     assert db.get_masked("B") is None
 
