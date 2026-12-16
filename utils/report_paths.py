@@ -26,6 +26,11 @@ def _owner_dir(kind: str, user_id: str) -> Path:
     return Path(get_abs_path(REPORTS_DIR)) / kind / owner
 
 
+def is_chart_artifact(path) -> bool:
+    """路径是否位于 charts 产物子树（仅对 owned_artifact 返回的可信路径有意义）。"""
+    return path.parent.parent.name == CHARTS_SUBDIR
+
+
 def new_artifact_path(kind: str, extension: str, user_id: str | None = None) -> str:
     if extension not in _ARTIFACT_TYPES.get(kind, ()):
         raise ValueError("Unsupported artifact type")

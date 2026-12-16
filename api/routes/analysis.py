@@ -11,7 +11,7 @@ from api.auth import require_auth
 from api.errors import error_response
 from api.serialization import _normalize_paths, _sanitize_result
 from utils.logger_handler import logger
-from utils.report_paths import WEB_REPORTS_PREFIX, owned_artifact
+from utils.report_paths import WEB_REPORTS_PREFIX, is_chart_artifact, owned_artifact
 
 router = APIRouter()
 
@@ -26,7 +26,7 @@ def download_artifact(artifact: str, user=Depends(require_auth)):
     path = owned_artifact(f"{WEB_REPORTS_PREFIX}/{artifact}", user["user_id"])
     if path is None:
         return error_response("文件不存在", 404)
-    if path.parent.parent.name == "charts":
+    if is_chart_artifact(path):
         headers = dict(_ARTIFACT_HEADERS)
         if path.suffix == ".html":
             headers["Content-Security-Policy"] = (

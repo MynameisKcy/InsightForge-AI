@@ -16,7 +16,7 @@ from api.sse import _split_sentences, _stream_with_heartbeat
 from utils import sse_protocol as sp
 from utils.logger_handler import logger
 from utils.progress_emitter import ProgressEmitter
-from utils.report_paths import WEB_CHARTS_PREFIX, owned_artifact
+from utils.report_paths import owned_artifact
 from utils.tracing import (
     attach_current_span,
     detach_current_span,
@@ -116,8 +116,8 @@ async def stream_chat_sse(
             if kind == "progress":
                 if value.get("type") == "chart":
                     url = value.get("url", "")
-                    if (url.startswith(WEB_CHARTS_PREFIX + "/") and url.endswith(".html")
-                            and owned_artifact(url, user_id) and url not in chart_urls):
+                    if (url.endswith(".html") and owned_artifact(url, user_id)
+                            and url not in chart_urls):
                         chart_urls.append(url)
                 else:
                     yield progress_event_token(value)

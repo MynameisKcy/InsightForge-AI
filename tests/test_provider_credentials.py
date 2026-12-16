@@ -10,7 +10,7 @@ def test_user_endpoint_requires_its_own_credential(monkeypatch):
         "llm_base_url": "https://model.example.invalid/v1",
     })
 
-    with pytest.raises(ValueError):
+    with pytest.raises(factory.ModelConfigurationError):
         factory._build_chat_model("sample-user")
 
 
@@ -19,7 +19,7 @@ def test_operator_gateway_requires_explicit_gateway_key(monkeypatch):
     monkeypatch.setenv("LLM_BASE_URL", "https://gateway.example.invalid/v1")
     monkeypatch.delenv("LLM_API_KEY", raising=False)
 
-    with pytest.raises(ValueError):
+    with pytest.raises(factory.ModelConfigurationError):
         factory._build_chat_model()
 
 
@@ -31,7 +31,7 @@ def test_stored_endpoint_requires_operator_approval(monkeypatch):
         "llm_api_key": "fixture-key-0002",
     })
 
-    with pytest.raises(ValueError):
+    with pytest.raises(factory.ModelConfigurationError):
         factory._build_chat_model("sample-user")
 
 
