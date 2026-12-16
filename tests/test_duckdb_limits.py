@@ -56,9 +56,10 @@ class DuckDBLimitTests(unittest.TestCase):
         self.db._query_timeout = 0.5
         start = time.monotonic()
         with self.assertRaises(TimeoutError) as ctx:
-            # 巨大 cross join：无中断需数十秒，watchdog 0.5s 内打断
+            # 巨大 cross join 聚合：count(*) 在快机器上可能 <0.5s 跑完导致空过，
+            # 改为 sum(a*b) 使其无论在本地还是 CI 都稳定超过超时窗口。
             self.db.execute(
-                "SELECT count(*) FROM range(5000000) a, range(1000) b")
+                "SELECT sum(a.range * b.range) FROM range(5000000) a, range(1000) b")
         elapsed = time.monotonic() - start
         self.assertIn("超时", str(ctx.exception))
         self.assertLess(elapsed, 10)
