@@ -43,14 +43,14 @@ def test_save_then_masked_get(tmp_path):
     _fresh_settings(tmp_path)
     user_id, headers = _make_authed_user("save")
     client = TestClient(srv.app)
-    r = client.post("/api/settings", json={"llm_api_key": "sk-secretkey123456", "llm_model_name": "qwen-max"}, headers=headers)
+    r = client.post("/api/settings", json={"llm_api_key": "fixture-key-0001", "llm_model_name": "qwen-max"}, headers=headers)
     assert r.status_code == 200
     assert r.json()["ok"] is True
     r = client.get("/api/settings", headers=headers)
     body = r.json()
     assert body["configured"] is True
     assert "****" in body["settings"]["llm_api_key"]
-    assert "secretkey123456" not in body["settings"]["llm_api_key"]
+    assert "fixture-key-0001" not in body["settings"]["llm_api_key"]
     assert body["settings"]["llm_model_name"] == "qwen-max"
 
 
@@ -66,12 +66,12 @@ def test_masked_key_not_overwritten(tmp_path):
     _fresh_settings(tmp_path)
     user_id, headers = _make_authed_user("mask")
     client = TestClient(srv.app)
-    client.post("/api/settings", json={"llm_api_key": "sk-secretkey123456", "llm_model_name": "qwen-max"}, headers=headers)
+    client.post("/api/settings", json={"llm_api_key": "fixture-key-0001", "llm_model_name": "qwen-max"}, headers=headers)
     # 回传掩码值 + 改模型名
-    client.post("/api/settings", json={"llm_api_key": "sk-****456", "llm_model_name": "qwen-plus"}, headers=headers)
+    client.post("/api/settings", json={"llm_api_key": "fix****0001", "llm_model_name": "qwen-plus"}, headers=headers)
     # 取明文校验 key 未变
     data = usd_mod.user_settings_db.get(user_id)
-    assert data["llm_api_key"] == "sk-secretkey123456"
+    assert data["llm_api_key"] == "fixture-key-0001"
     assert data["llm_model_name"] == "qwen-plus"
 
 

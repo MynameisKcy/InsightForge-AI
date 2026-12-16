@@ -1,5 +1,6 @@
 import os
 from abc import ABC, abstractmethod
+from urllib.parse import urlsplit
 
 from langchain_community.chat_models import ChatTongyi
 from langchain_community.chat_models.tongyi import BaseChatModel
@@ -75,19 +76,58 @@ def _resolve_embedding_model_name(override: dict | None = None) -> str:
     return os.environ.get("EMBEDDING_MODEL_NAME") or rag_conf["embedding_model_name"]
 
 
-def _resolve_api_key(override: dict | None = None) -> str:
-    override = override or {}
-    if override.get("llm_api_key"):
-        return override["llm_api_key"]
-    return os.environ.get("DASHSCOPE_API_KEY", "")
+_DASHSCOPE_ENDPOINTS = {
+    "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+}
+_BUILTIN_USER_ENDPOINTS = _DASHSCOPE_ENDPOINTS | {"https://api.openai.com/v1"}
 
 
-def _resolve_base_url(override: dict | None = None) -> str:
-    """优先级：用户配置 > 环境变量 LLM_BASE_URL > 空（空则用默认 ChatTongyi/千问）。"""
-    override = override or {}
-    if override.get("llm_base_url"):
-        return override["llm_base_url"]
-    return os.environ.get("LLM_BASE_URL", "")
+class ModelConfigurationError(ValueError):
+    """配置不满足凭据与提供商绑定要求。"""
+
+
+def validate_user_model_endpoint(value: str) -> str:
+    """用户只能选用产品内置或运营者明确批准的 HTTPS 端点。"""
+    if not isinstance(value, str):
+        raise ModelConfigurationError("模型服务地址格式无效")
+    endpoint = value.strip().rstrip("/")
+    if not endpoint:
+        return ""
+    allowed = {
+        item.strip().rstrip("/")
+        for item in os.environ.get("INSIGHTFORGE_ALLOWED_MODEL_ENDPOINTS", "").split(",")
+    }
+    try:
+        parsed = urlsplit(endpoint)
+        valid = parsed.scheme == "https" and parsed.hostname and parsed.port != 0
+    except ValueError:
+        valid = False
+    if (not valid or parsed.username or parsed.password or parsed.query or parsed.fragment
+            or any(c.isspace() or ord(c) < 32 or c == "\\" for c in endpoint)
+            or endpoint not in _BUILTIN_USER_ENDPOINTS | allowed):
+        raise ModelConfigurationError("模型服务地址未获批准")
+    return endpoint
+
+
+def _resolve_chat_connection(override: dict) -> tuple[str, str]:
+    user_endpoint = validate_user_model_endpoint(override.get("llm_base_url") or "")
+    user_key = (override.get("llm_api_key") or "").strip()
+    if user_endpoint:
+        if not user_key:
+            raise ModelConfigurationError("用户自定义模型地址需要自己的 API Key")
+        return user_endpoint, user_key
+
+    endpoint = os.environ.get("LLM_BASE_URL", "").strip().rstrip("/")
+    gateway = bool(endpoint and endpoint not in _DASHSCOPE_ENDPOINTS)
+    if user_key:
+        # 未指定地址的用户 Key 仅用于 DashScope。
+        return ("" if gateway else endpoint), user_key
+    key_name = "LLM_API_KEY" if gateway else "DASHSCOPE_API_KEY"
+    server_key = os.environ.get(key_name, "").strip()
+    if not server_key:
+        raise ModelConfigurationError("服务端缺少与模型地址对应的 API Key")
+    return endpoint, server_key
 
 
 def _resolve_enable_thinking(override: dict | None = None) -> bool:
@@ -121,14 +161,16 @@ def _build_chat_model(user_id: str | None = None):
     - 未设 base_url → ChatTongyi（DashScope 通义千问，默认路径）
     """
     override = _load_user_override(user_id)
-    base_url = _resolve_base_url(override)
+    base_url, api_key = _resolve_chat_connection(override)
     model_name = _resolve_chat_model_name(override)
-    api_key = _resolve_api_key(override)
     if base_url:
+        import httpx
         from langchain_openai import ChatOpenAI
         # enable_thinking 随请求体下发（DashScope 兼容端点参数）：默认关闭，
         # 见 _resolve_enable_thinking。第三方网关不识别该参数时一般会忽略。
-        return ChatOpenAI(model=model_name, api_key=api_key or None,
+        return ChatOpenAI(model=model_name, api_key=api_key,
+                          http_client=httpx.Client(follow_redirects=False),
+                          http_async_client=httpx.AsyncClient(follow_redirects=False),
                           base_url=base_url, streaming=True,
                           request_timeout=LLM_REQUEST_TIMEOUT_S,
                           extra_body={"enable_thinking": _resolve_enable_thinking(override)})
@@ -137,9 +179,7 @@ def _build_chat_model(user_id: str | None = None):
     # ChatTongyi 无 request_timeout 字段（langchain_community 1.3.x），
     # 超时兜底依赖底层 dashscope SDK 默认行为；live 走 OpenAI 兼容端点即 ChatOpenAI 路径。
     # 思考模式旋钮仅 ChatOpenAI 路径支持（extra_body）；ChatTongyi 分支暂不传。
-    if api_key:
-        return ChatTongyi(model=model_name, dashscope_api_key=api_key, streaming=True)
-    return ChatTongyi(model=model_name, streaming=True)
+    return ChatTongyi(model=model_name, dashscope_api_key=api_key, streaming=True)
 
 
 def reload_model_config(user_id: str) -> None:

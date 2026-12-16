@@ -37,7 +37,7 @@ def test_openai_path_carries_request_timeout(monkeypatch):
     永久阻塞(3 个 quick 并行后 7min+ 无日志、前端超时)。
     """
     monkeypatch.setattr(fac, "_load_user_override", lambda uid: {
-        "llm_base_url": "http://mock-endpoint.invalid/v1",
+        "llm_base_url": "https://api.openai.com/v1",
         "llm_api_key": "sk-mock",
         "llm_model_name": "mock-model",
     })
@@ -91,7 +91,7 @@ def test_openai_path_carries_enable_thinking_default_off(monkeypatch):
     """
     monkeypatch.delenv("ENABLE_THINKING", raising=False)
     monkeypatch.setattr(fac, "_load_user_override", lambda uid: {
-        "llm_base_url": "http://mock-endpoint.invalid/v1",
+        "llm_base_url": "https://api.openai.com/v1",
         "llm_api_key": "sk-mock",
         "llm_model_name": "mock-model",
     })
@@ -102,8 +102,9 @@ def test_openai_path_carries_enable_thinking_default_off(monkeypatch):
 def test_openai_path_carries_enable_thinking_on(monkeypatch):
     """用户显式开启 -> extra_body 注入 True。"""
     monkeypatch.setattr(fac, "_load_user_override", lambda uid: {
-        "llm_base_url": "http://mock-endpoint.invalid/v1",
+        "llm_base_url": "https://api.openai.com/v1",
         "llm_enable_thinking": True,
+        "llm_api_key": "fixture-key-0001",
     })
     m = fac._build_chat_model("u_think_2")
     assert m.extra_body == {"enable_thinking": True}
