@@ -12,7 +12,7 @@ import pandas as pd
 
 import agents.visualization_agent as viz_mod
 from agents.pipeline_context import PipelineContext
-from agents.planner_agent import PlannerAgent
+from agents.planner_agent import PlannerAgent, RequestContext
 from agents.visualization_agent import VisualizationAgent
 
 
@@ -79,7 +79,8 @@ def test_planner_timeout_marks_abandoned(monkeypatch):
                         {**planner._agent_map, "sql_query": slow_handler})
     pctx = PipelineContext()
     status = planner._execute_step(
-        {"agent": "sql_query", "task": "t", "step": 1}, pctx, None)
+        {"agent": "sql_query", "task": "t", "step": 1}, pctx,
+        RequestContext(user_id="u_orphan"))
     assert status == "failed"
     assert started.is_set()
     assert "sql_query" in pctx.abandoned_agents
