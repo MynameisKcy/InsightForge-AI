@@ -131,3 +131,78 @@ def test_settings_save_hot_reloads_chat_model(tmp_path, monkeypatch):
     assert a2 is not a1, "ReactAgent 实例未被丢弃重建——_invalidate_user_agents 未生效"
     assert m2 is not m1, "重建 agent 拿到了同一个模型实例——模型缓存未失效（热重载 bug 回归）"
     assert get_chat_model_name(user_id) == "model-B"
+
+
+def test_save_rejects_non_object_body(tmp_path):
+    _fresh_settings(tmp_path)
+    _user_id, headers = _make_authed_user("body")
+    client = TestClient(srv.app)
+    r = client.post("/api/settings", json=["not", "an", "object"], headers=headers)
+    assert r.status_code == 400
+
+
+def test_save_rejects_unapproved_model_endpoint(tmp_path, monkeypatch):
+    monkeypatch.delenv("INSIGHTFORGE_ALLOWED_MODEL_ENDPOINTS", raising=False)
+    _fresh_settings(tmp_path)
+    user_id, headers = _make_authed_user("endpoint")
+    client = TestClient(srv.app)
+    bad_endpoints = (
+        "http://api.openai.com/v1",
+        "https://evil.example/v1",
+        "/",
+        "https://api.openai.com/v1?x=1",
+        "https://user:pw@api.openai.com/v1",
+    )
+    for bad in bad_endpoints:
+        r = client.post(
+            "/api/settings",
+            json={"llm_base_url": bad, "llm_api_key": "fixture-key-0001"},
+            headers=headers,
+        )
+        assert r.status_code == 400, bad
+    assert usd_mod.user_settings_db.get(user_id) is None
+
+
+def test_custom_endpoint_requires_own_key(tmp_path):
+    _fresh_settings(tmp_path)
+    _user_id, headers = _make_authed_user("needkey")
+    client = TestClient(srv.app)
+    r = client.post("/api/settings", json={"llm_base_url": "https://api.openai.com/v1"}, headers=headers)
+    assert r.status_code == 400
+
+
+def test_changing_endpoint_requires_new_key(tmp_path, monkeypatch):
+    monkeypatch.setenv("INSIGHTFORGE_ALLOWED_MODEL_ENDPOINTS", "https://gateway.example.invalid/v1")
+    _fresh_settings(tmp_path)
+    user_id, headers = _make_authed_user("epchange")
+    client = TestClient(srv.app)
+    r = client.post(
+        "/api/settings",
+        json={"llm_base_url": "https://api.openai.com/v1/", "llm_api_key": "fixture-key-0001"},
+        headers=headers,
+    )
+    assert r.status_code == 200
+    stored = usd_mod.user_settings_db.get(user_id)
+    assert stored["llm_base_url"] == "https://api.openai.com/v1"
+
+    # 换地址但不带新 key / 只回传掩码 → 400
+    r = client.post(
+        "/api/settings", json={"llm_base_url": "https://gateway.example.invalid/v1"}, headers=headers)
+    assert r.status_code == 400
+    r = client.post(
+        "/api/settings",
+        json={"llm_base_url": "https://gateway.example.invalid/v1", "llm_api_key": "fix****0001"},
+        headers=headers,
+    )
+    assert r.status_code == 400
+
+    # 携带新 key → 接受并替换
+    r = client.post(
+        "/api/settings",
+        json={"llm_base_url": "https://gateway.example.invalid/v1", "llm_api_key": "fixture-key-0002"},
+        headers=headers,
+    )
+    assert r.status_code == 200
+    stored = usd_mod.user_settings_db.get(user_id)
+    assert stored["llm_base_url"] == "https://gateway.example.invalid/v1"
+    assert stored["llm_api_key"] == "fixture-key-0002"
