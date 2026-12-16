@@ -2,7 +2,7 @@
 
 | 文件 | 作用 | 真实默认值 |
 |------|------|------------|
-| `.env` | **真相源**：`DASHSCOPE_API_KEY` / `CHAT_MODEL_NAME` / `EMBEDDING_MODEL_NAME` / `INSIGHTFORGE_SETTINGS_KEY`（gitignored） | - |
+| `.env` | **真相源**：`DASHSCOPE_API_KEY` / `CHAT_MODEL_NAME` / `EMBEDDING_MODEL_NAME` / `INSIGHTFORGE_SETTINGS_KEY`（gitignored）；可选 `LLM_API_KEY`（非 DashScope 网关的服务端密钥）、`INSIGHTFORGE_ALLOWED_MODEL_ENDPOINTS`（逗号分隔的用户可选模型端点白名单） | - |
 | `config/rag.yml` | rerank 与检索参数（模型名仅作 fallback） | `rerank_model: gte-rerank-v2`、`retrieve_k: 15`、`rerank_top_n: 3`、`rerank_score_threshold: 0.3` |
 | `config/chroma.yml` | 向量库与分块 | `collection_name: agent`、`chunk_size: 500`、`chunk_overlap: 50`、`allowed_knowledge_file_type: [txt,pdf,docx,md]` |
 | `config/agent.yml` | 外部数据路径 + DuckDB 查询通道资源上限 | `external_data_path: data/external/records.csv`；`duckdb:` 节 `memory_limit: 1GB` / `threads: 2` / `max_result_rows: 10000` / `query_timeout_seconds: 30`（经连接配置应用，SET/PRAGMA 仍被沙箱拒绝） |
