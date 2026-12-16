@@ -4,10 +4,20 @@ chroma_db/
 logs/
 reports/
 *.db
+**/*.db*
+**/*.sqlite*
 md5.text
 
 # ── 密钥与本地配置 ──
 .env
+.env.*
+**/.env
+**/.env.*
+**/*.env
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
 
 # ── 版本控制 / IDE / 代理目录 ──
 .git/
