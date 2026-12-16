@@ -91,9 +91,12 @@ def validate_user_model_endpoint(value: str) -> str:
     """用户只能选用产品内置或运营者明确批准的 HTTPS 端点。"""
     if not isinstance(value, str):
         raise ModelConfigurationError("模型服务地址格式无效")
-    endpoint = value.strip().rstrip("/")
-    if not endpoint:
+    raw = value.strip()
+    if not raw:
         return ""
+    endpoint = raw.rstrip("/")
+    if not endpoint:
+        raise ModelConfigurationError("模型服务地址未获批准")
     allowed = {
         item.strip().rstrip("/")
         for item in os.environ.get("INSIGHTFORGE_ALLOWED_MODEL_ENDPOINTS", "").split(",")
