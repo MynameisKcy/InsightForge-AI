@@ -1,0 +1,15 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "insightforge-dashscope-key"
+description = "DashScope key or preserved DashScope key material"
+regex = '''(?i)\b(?:sk-[0-9a-f]{32}|sk-ws-[a-z0-9._-]{20,}|test-api-key-[0-9a-f]{32})\b'''
+keywords = ["sk-", "test-api-key-"]
+
+[[rules]]
+id = "insightforge-settings-encryption-key"
+description = "InsightForge settings encryption key"
+regex = '''(?i)\bINSIGHTFORGE_SETTINGS_KEY\s*=\s*["']?([a-z0-9_-]{43}=)'''
+secretGroup = 1
+keywords = ["INSIGHTFORGE_SETTINGS_KEY"]
