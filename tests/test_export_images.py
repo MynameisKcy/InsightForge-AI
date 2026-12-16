@@ -9,14 +9,13 @@
 - HTML / Markdown 内联 base64 data URI（自包含可离线）
 """
 import os
-import uuid
 import zipfile
 
 import pytest
 from PIL import Image
 
 from agents.export_agent import ExportAgent
-from utils.path_tool import get_abs_path
+from utils.report_paths import fs_to_web_url, new_artifact_path, png_sibling_path
 
 # 测试期在 reports/charts 下创建的文件，测后清理
 _created_files: list[str] = []
@@ -32,29 +31,21 @@ def _make_noise_png(path: str, w: int = 200, h: int = 150) -> None:
     img.save(path, "PNG")
 
 
-def _make_png(name: str | None = None) -> str:
-    """在 reports/charts 下创建测试 PNG，返回其 Web URL。"""
-    name = name or f"test_{uuid.uuid4().hex[:8]}"
-    charts_dir = get_abs_path("reports/charts")
-    os.makedirs(charts_dir, exist_ok=True)
-    fpath = os.path.join(charts_dir, f"{name}.png")
-    _make_noise_png(fpath)
-    _created_files.append(fpath)
-    return f"/reports/charts/{name}.png"
+def _make_png() -> str:
+    path = new_artifact_path("charts", "png")
+    _make_noise_png(path)
+    _created_files.append(path)
+    return fs_to_web_url(path)
 
 
-def _make_html_with_sibling_png(name: str | None = None) -> str:
-    """创建 foo.html + foo.png，返回 foo.html 的 Web URL（验证 .html 引用解析到同名 .png）。"""
-    name = name or f"test_{uuid.uuid4().hex[:8]}"
-    charts_dir = get_abs_path("reports/charts")
-    os.makedirs(charts_dir, exist_ok=True)
-    html_path = os.path.join(charts_dir, f"{name}.html")
-    png_path = os.path.join(charts_dir, f"{name}.png")
-    with open(html_path, "w", encoding="utf-8") as f:
+def _make_html_with_sibling_png() -> str:
+    path = new_artifact_path("charts", "html")
+    png = png_sibling_path(path)
+    with open(path, "w", encoding="utf-8") as f:
         f.write("<html></html>")
-    _make_noise_png(png_path)
-    _created_files.extend([html_path, png_path])
-    return f"/reports/charts/{name}.html"
+    _make_noise_png(png)
+    _created_files.extend([path, png])
+    return fs_to_web_url(path)
 
 
 @pytest.fixture(autouse=True)
@@ -76,12 +67,12 @@ def _agent():
 
 def test_resolve_web_url_png():
     png = _agent()._resolve_chart_image(_make_png())
-    assert png is not None and png.lower().endswith(".png") and os.path.exists(png)
+    assert png is not None and png.startswith(b"\x89PNG")
 
 
 def test_resolve_html_sibling_png():
     png = _agent()._resolve_chart_image(_make_html_with_sibling_png())
-    assert png is not None and png.lower().endswith(".png") and os.path.exists(png)
+    assert png is not None and png.startswith(b"\x89PNG")
 
 
 def test_resolve_missing_returns_none():

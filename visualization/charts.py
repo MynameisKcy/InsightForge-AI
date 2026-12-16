@@ -5,13 +5,12 @@ Chart Generator: 使用 Plotly 生成交互式图表，支持多种图表类型�
 import inspect
 import os
 import re
-from datetime import datetime
 
 import pandas as pd
 
 from utils.logger_handler import logger
-from utils.path_tool import get_abs_path
-from utils.report_paths import CHARTS_DIR, png_sibling_path
+from utils.progress_emitter import get_progress_emitter
+from utils.report_paths import fs_to_web_url, new_artifact_path, png_sibling_path
 
 # 数值口径矫正：从带单位字符串中提取首个数字 token（容忍任意前后缀）
 _NUMERIC_TOKEN_RE = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
@@ -26,9 +25,6 @@ except ImportError:
     _plotly_available = False
     logger.warning("Plotly not installed. Charts will be generated as placeholder text.")
 
-
-# 图表输出目录（repo 相对；约定属主 utils/report_paths.py，此处别名保留）
-CHART_OUTPUT_DIR = CHARTS_DIR
 
 # 静态 PNG 导出参数（供报告 Word/PDF/MD/HTML 嵌入栅格图；kaleido 渲染）
 # 宽度略大于交互图高度配套，scale=2 提升导出清晰度
@@ -81,13 +77,6 @@ def stop_png_batch() -> None:
 
 # Cobalt 系配色，与 app sci-tech 主题一致：主色 cobalt，辅以 cyan/violet/green/amber/rose
 PALETTE = ["#3b82f6", "#22d3ee", "#a78bfa", "#34d399", "#fbbf24", "#fb7185"]
-
-
-def _ensure_output_dir() -> str:
-    """确保图表输出目录存在。"""
-    output_path = get_abs_path(CHART_OUTPUT_DIR)
-    os.makedirs(output_path, exist_ok=True)
-    return output_path
 
 
 def _filter_kwargs(func, kwargs: dict) -> dict:
@@ -230,7 +219,7 @@ class ChartGenerator:
             fig.update_xaxes(type="category")
         # y 轴：按数据量级格式化刻度 + 带留白的范围
         ChartGenerator._style_numeric_axis(fig, "y", work_df[y_col], start_zero=False)
-        return _save_chart(fig, f"trend_{_safe_name(title)}")
+        return _save_chart(fig)
 
     @staticmethod
     def bar_chart(df: pd.DataFrame, x_col: str, y_col: str, title: str = "柱状图",
@@ -282,7 +271,7 @@ class ChartGenerator:
             ChartGenerator._style_numeric_axis(fig, "y", data[y_col], start_zero=True)
         else:
             ChartGenerator._style_numeric_axis(fig, "x", data[y_col], start_zero=True)
-        return _save_chart(fig, f"bar_{_safe_name(title)}")
+        return _save_chart(fig)
 
     @staticmethod
     @staticmethod
@@ -372,7 +361,7 @@ class ChartGenerator:
                      color_discrete_sequence=PALETTE)
         fig.update_traces(textposition="inside", textinfo="percent+label")
         fig.update_layout(template="plotly_white", height=500)
-        return _save_chart(fig, f"pie_{_safe_name(title)}")
+        return _save_chart(fig)
 
     @staticmethod
     def heatmap(df: pd.DataFrame, title: str = "热力图", **kwargs) -> str:
@@ -392,7 +381,7 @@ class ChartGenerator:
             aspect="auto",
         )
         fig.update_layout(template="plotly_white", height=height)
-        return _save_chart(fig, f"heatmap_{_safe_name(title)}")
+        return _save_chart(fig)
 
     @staticmethod
     def scatter_chart(df: pd.DataFrame, x_col: str, y_col: str,
@@ -416,7 +405,7 @@ class ChartGenerator:
         fig.update_layout(template="plotly_white", height=500, colorway=PALETTE)
         ChartGenerator._style_numeric_axis(fig, "x", df[x_col], start_zero=False)
         ChartGenerator._style_numeric_axis(fig, "y", df[y_col], start_zero=False)
-        return _save_chart(fig, f"scatter_{_safe_name(title)}")
+        return _save_chart(fig)
 
     @staticmethod
     def auto_chart(df: pd.DataFrame, chart_type: str, **kwargs) -> str:
@@ -483,16 +472,13 @@ class ChartGenerator:
         return "bar"
 
 
-def _save_chart(fig, base_name: str) -> str:
+def _save_chart(fig) -> str:
     """保存图表为 HTML 文件，返回文件路径。
 
     同时 best-effort 写一份同名 PNG（供报告导出嵌入栅格图，kaleido 渲染）。
     kaleido 缺失/失败时仅写 HTML，不影响交互式图表与主流程。
     """
-    output_dir = _ensure_output_dir()
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename = f"{base_name}_{timestamp}.html"
-    filepath = os.path.join(output_dir, filename)
+    filepath = new_artifact_path("charts", "html")
     # 集中式权限 hook（#4）：file.write 白名单（reports/ 之下），行为恒等
     from utils.permission_hooks import POINT_FILE_WRITE, trigger_hooks
     reason = trigger_hooks(POINT_FILE_WRITE, path=filepath, purpose="chart")
@@ -518,6 +504,9 @@ def _save_chart(fig, base_name: str) -> str:
         except Exception as e:
             # kaleido 渲染失败：导出层优雅降级为文字占位，不崩 Word
             logger.warning(f"Chart PNG export skipped (kaleido?): {e}")
+    emitter = get_progress_emitter()
+    if emitter is not None:
+        emitter.emit("chart", {"url": fs_to_web_url(filepath)})
     return filepath
 
 
@@ -535,13 +524,6 @@ def chart_png_path(html_path: str) -> str | None:
         return None
     png = _chart_png_path(html_path)
     return png if os.path.exists(png) else None
-
-
-def _safe_name(name: str) -> str:
-    """将标题转换为安全的文件名。"""
-    import re
-    name = re.sub(r"[^\w\s-]", "", name)
-    return re.sub(r"[-\s]+", "_", name.strip().lower())[:50]
 
 
 def _placeholder(chart_type: str, title: str) -> str:

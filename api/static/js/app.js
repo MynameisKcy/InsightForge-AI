@@ -703,8 +703,8 @@ async function streamChat(text, bubble) {
 
     if (tok === 'CHART') {
       const chartUrl = frame.payload.trim();
-      // XSS 防护：图表 URL 必须是站内相对路径（以 / 开头），拒绝 javascript:/外部 http
-      if (chartUrl && chartUrl.charAt(0) === '/' && !chartUrl.startsWith('//')) {
+      // XSS 防护：仅接受服务端生成的私有图表 URL
+      if (_isChartUrl(chartUrl)) {
         // 同一 chartUrl 已存在 → 跳过(commit 1 bug 修复:L703 if (!wrapper.dataset.created)
         // 永远 true,改为 if (wrapper.dataset.created) 仍不对——应按 url 去重)
         var chartsDiv = streamCharts();
@@ -715,7 +715,7 @@ async function streamChat(text, bubble) {
         iframe.setAttribute('data-chart-url', chartUrl);
         // sandbox 收紧图表 HTML 权限：仅放行脚本（Plotly 渲染所需），不带 allow-same-origin，
         // 使图表运行于 null origin，无法读取父页面 cookie / localStorage。
-        iframe.setAttribute('sandbox', 'allow-scripts allow-popups');
+        iframe.setAttribute('sandbox', 'allow-scripts');
         iframe.style.cssText = 'width:100%;height:400px;border:none;border-radius:8px;margin:8px 0;';
         const wrapper = document.createElement('div');
         wrapper.appendChild(iframe);
@@ -1468,6 +1468,10 @@ async function deleteFile(name, type) {
 
 // ── 图表标记解析：从存储文本中提取 [CHART:url] 并渲染为 iframe ──
 // 返回 { text: 剥离标记后的纯文本, chartUrls: 图表 URL 数组 }
+function _isChartUrl(url) {
+  return /^\/reports\/charts\/[0-9a-f]{64}\/[0-9a-f]{32}\.html$/.test(url);
+}
+
 function _extractCharts(text) {
   var chartTok = SSE_PROTOCOL.CHART.slice(1, -1);   // 'CHART'（词表取词，禁散写字面量）
   var chartUrls = [];
@@ -1475,7 +1479,7 @@ function _extractCharts(text) {
   var m;
   while ((m = re.exec(text)) !== null) {
     var url = m[1].trim();
-    if (url && url.charAt(0) === '/' && !url.startsWith('//')) {
+    if (_isChartUrl(url)) {
       chartUrls.push(url);
     }
   }
@@ -1488,7 +1492,7 @@ function _renderChartIframes(bubble, chartUrls) {
   chartUrls.forEach(function(url) {
     var iframe = document.createElement('iframe');
     iframe.src = url;
-    iframe.setAttribute('sandbox', 'allow-scripts allow-popups');
+    iframe.setAttribute('sandbox', 'allow-scripts');
     iframe.style.cssText = 'width:100%;height:400px;border:none;border-radius:8px;margin:8px 0;';
     bubble.appendChild(iframe);
   });
