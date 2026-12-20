@@ -140,10 +140,10 @@ html:not([data-theme="light"]) ::selection {
    3. Workbench app (app.html)
    ═══════════════════════════════════════════════════════════════════════════ */
 
-/* ── Vibrancy sidebar: 240px, 80% deepest grey + blur(40px), 1px white 10% right edge ── */
+/* ── Vibrancy sidebar: 320px (matches light-mode width), 80% deepest grey + blur(40px), 1px white 10% right edge ── */
 html:not([data-theme="light"]) .sidebar {
-  width: 240px;
-  min-width: 240px;
+  width: 320px;
+  min-width: 320px;
   background: var(--surface-vibrancy);
   -webkit-backdrop-filter: var(--blur-vibrancy);
   backdrop-filter: var(--blur-vibrancy);
@@ -299,8 +299,12 @@ html:not([data-theme="light"]) .main-area {
   background: var(--color-paper);
   transition: background-color var(--dur-base) var(--ease-out);
 }
+/* Conversation — same Codex-style compact single column as light mode:
+   52rem centred thread · 12px rhythm · avatars + per-message timestamps hidden. */
 html:not([data-theme="light"]) .chat-container {
-  padding: var(--space-md) var(--space-sm);
+  padding: 28px var(--page-gutter) 24px;
+  gap: 12px;
+  align-items: center;
 }
 html:not([data-theme="light"]) .scroll-bottom-btn {
   border-radius: var(--radius-md);
@@ -321,21 +325,28 @@ html:not([data-theme="light"]) .scroll-bottom-btn:hover {
 }
 
 /* ── Messages / bubbles ── */
-html:not([data-theme="light"]) .message { animation: mv-fade var(--dur-base) var(--ease-out); }
-html:not([data-theme="light"]) .avatar {
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-rule-2);
+html:not([data-theme="light"]) .message,
+html:not([data-theme="light"]) .message.user,
+html:not([data-theme="light"]) .message.assistant {
+  align-self: center;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 0;
+  width: 100%;
+  max-width: 52rem;
+  animation: mv-fade var(--dur-base) var(--ease-out);
 }
-html:not([data-theme="light"]) .message.user .avatar {
-  background: var(--color-accent);
-  color: #ffffff;
-  border-color: transparent;
+html:not([data-theme="light"]) .message .chat-status { flex-basis: 100%; padding: 2px 0 0 2px; }
+html:not([data-theme="light"]) .message > .avatar { display: none; }
+html:not([data-theme="light"]) .message .bubble-wrap {
+  flex: 1;
+  min-width: 0;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
 }
-html:not([data-theme="light"]) .message.assistant .avatar {
-  background: var(--color-paper-3);
-  color: var(--color-accent);
-  border-color: var(--color-rule-2);
-}
+html:not([data-theme="light"]) .message.user .bubble-wrap { align-items: flex-start; }
 html:not([data-theme="light"]) .bubble {
   border-radius: var(--radius-lg);
   padding: var(--space-xs) var(--space-sm);
@@ -344,17 +355,28 @@ html:not([data-theme="light"]) .bubble {
   line-height: var(--lh-body);
   color: var(--color-ink-2);
 }
+/* User prompt — compact tinted block, left-aligned inside the thread column */
 html:not([data-theme="light"]) .message.user .bubble {
+  display: inline-block;
+  max-width: 100%;
   background: var(--fill-selected);
   color: var(--color-ink);
   border: 1px solid rgba(10, 132, 255, 0.35);
-  border-bottom-right-radius: var(--radius-sm);
+  border-radius: var(--radius-lg);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
+html:not([data-theme="light"]) .message.user .bubble p:first-child { margin-top: 0; }
+html:not([data-theme="light"]) .message.user .bubble p:last-child { margin-bottom: 0; }
+html:not([data-theme="light"]) .message.user .bubble:has(.edit-area) { display: block; width: 100%; }
+/* Assistant answer — plain flowing text, no card surface */
 html:not([data-theme="light"]) .message.assistant .bubble {
-  background: var(--color-paper-2);
+  width: 100%;
+  background: transparent;
   color: var(--color-ink-2);
-  border: 1px solid var(--color-rule);
-  border-bottom-left-radius: var(--radius-sm);
+  border: none;
+  border-radius: 0;
+  padding: 2px 0 6px;
+  box-shadow: none;
 }
 html:not([data-theme="light"]) .bubble h1,
 html:not([data-theme="light"]) .bubble h2,
@@ -365,6 +387,12 @@ html:not([data-theme="light"]) .bubble h3 {
   letter-spacing: var(--tracking-tight);
   color: var(--color-ink);
 }
+html:not([data-theme="light"]) .bubble ul,
+html:not([data-theme="light"]) .bubble ol { padding-left: 24px; margin: 8px 0; }
+html:not([data-theme="light"]) .bubble li { margin: 2px 0; }
+/* renderMarkdown joins list items with \n→<br>; drop the stray break inside lists */
+html:not([data-theme="light"]) .bubble ul br,
+html:not([data-theme="light"]) .bubble ol br { display: none; }
 html:not([data-theme="light"]) .bubble table {
   border: 1px solid var(--color-rule);
   border-radius: var(--radius-md);
@@ -402,6 +430,22 @@ html:not([data-theme="light"]) .bubble pre {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   line-height: 1.6;
+  margin: 12px 0;
+}
+html:not([data-theme="light"]) .message.user .bubble h1,
+html:not([data-theme="light"]) .message.user .bubble h2,
+html:not([data-theme="light"]) .message.user .bubble h3,
+html:not([data-theme="light"]) .message.user .bubble h4,
+html:not([data-theme="light"]) .message.user .bubble strong { color: var(--color-ink); }
+html:not([data-theme="light"]) .message.user .bubble a { color: #7ab8ff; }
+html:not([data-theme="light"]) .message.user .bubble code {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--color-ink);
+}
+html:not([data-theme="light"]) .message.user .bubble pre {
+  background: var(--color-paper);
+  border-color: var(--color-rule);
+  color: var(--color-ink-2);
 }
 html:not([data-theme="light"]) .bubble blockquote {
   border-left: 1px solid var(--color-accent);
@@ -419,19 +463,25 @@ html:not([data-theme="light"]) .bubble img.chart {
   border-radius: var(--radius-md);
 }
 
+/* Message meta & actions — compact, left-aligned with the thread column.
+   Per-message timestamps hidden (Codex-style clean transcript). */
 html:not([data-theme="light"]) .msg-meta {
+  display: none;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   letter-spacing: var(--tracking-mono);
   color: var(--color-ink-3);
 }
+html:not([data-theme="light"]) .message.user .msg-meta,
+html:not([data-theme="light"]) .message.user .msg-actions { justify-content: flex-start; }
+html:not([data-theme="light"]) .msg-actions { gap: 8px; margin-top: 4px; }
 html:not([data-theme="light"]) .msg-action-btn {
   font-family: var(--font-body);
   font-size: var(--text-xs);
   font-weight: 500;
   letter-spacing: 0;
   text-transform: none;
-  padding: var(--space-3xs) var(--space-2xs);
+  padding: var(--space-3xs) var(--space-xs);
   background: transparent;
   border: 1px solid var(--color-rule-2);
   border-radius: var(--radius-md);
@@ -503,7 +553,7 @@ html:not([data-theme="light"]) .input-area {
   transition: background-color var(--dur-base) var(--ease-out),
               border-color var(--dur-base) var(--ease-out);
 }
-html:not([data-theme="light"]) .input-row { gap: var(--space-2xs); }
+html:not([data-theme="light"]) .input-row { gap: var(--space-2xs); max-width: 52rem; margin: 0 auto; }
 html:not([data-theme="light"]) .input-row input {
   height: 36px;
   padding: 0 var(--space-xs);
@@ -1589,6 +1639,17 @@ html:not([data-theme="light"]) #auth-modal .auth-error {
     padding: var(--space-xl) var(--page-gutter) var(--space-lg);
     grid-template-columns: minmax(0, 1fr);
   }
+}
+/* Workbench mobile drawer / thread — mirrors light-mode responsive layout */
+@media (max-width: 44rem) {
+  html:not([data-theme="light"]) .sidebar { width: min(320px, 86vw); min-width: 0; }
+  html:not([data-theme="light"]) .chat-container { padding-top: 72px; }
+  html:not([data-theme="light"]) .message,
+  html:not([data-theme="light"]) .message.user,
+  html:not([data-theme="light"]) .message.assistant { max-width: 100%; }
+  html:not([data-theme="light"]) .scroll-bottom-btn { right: 16px; bottom: 96px; }
+  html:not([data-theme="light"]) .input-area { padding: 8px 16px 16px; }
+  html:not([data-theme="light"]) .input-row button { min-width: 72px; padding: 0 18px; }
 }
 @media (max-width: 30rem) {
   html:not([data-theme="light"]) .btn,
