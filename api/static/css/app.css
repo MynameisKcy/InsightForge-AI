@@ -248,6 +248,29 @@ body {
 .theme-cycle .ic-sun { display: none; }                       /* dark mode shows the moon */
 [data-theme="light"] .theme-cycle .ic-sun { display: block; } /* light mode shows the sun */
 [data-theme="light"] .theme-cycle .ic-moon { display: none; }
+/* Settings modal trigger — sits between theme toggle and logout */
+.btn-settings {
+  width: 100%;
+  height: 36px;
+  margin-bottom: var(--space-2xs);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2xs);
+  background: transparent;
+  color: var(--color-ink-2);
+  border: 1px solid var(--color-rule-2);
+  border-radius: var(--radius-md);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-out),
+              border-color var(--dur-fast) var(--ease-out);
+}
+.btn-settings:hover { color: var(--color-accent); border-color: var(--color-accent-border-hover); }
+.btn-settings .ic { width: 16px; height: 16px; flex-shrink: 0; }
+.btn-settings .set-dot { margin-left: 0; }
 .btn-logout {
   width: 100%;
   height: 36px;
@@ -1364,6 +1387,163 @@ body {
   border: none;
   border-top: 1px solid var(--color-rule);
   margin: var(--space-sm) 0;
+}
+
+/* ── Settings modal (large: datasets / knowledge / metrics / models / files) ── */
+#settingsOverlay .modal-card--settings {
+  display: flex;
+  flex-direction: column;
+  width: min(960px, 94vw);
+  max-width: none;
+  height: min(680px, 88vh);
+  max-height: 88vh;
+  padding: 0;
+  overflow: hidden;
+}
+.settings-modal__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: var(--space-md) var(--space-lg);
+  border-bottom: 1px solid var(--color-rule);
+  flex-shrink: 0;
+}
+#settingsOverlay .modal-title { margin-bottom: 0; }
+.settings-modal__sub {
+  margin-top: var(--space-3xs);
+  font-size: var(--text-xs);
+  color: var(--color-ink-3);
+}
+.settings-modal__close {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--color-rule-2);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-ink-2);
+  cursor: pointer;
+  font-size: var(--text-sm);
+  line-height: 1;
+  flex-shrink: 0;
+  transition: color var(--dur-fast) var(--ease-out),
+              border-color var(--dur-fast) var(--ease-out),
+              background-color var(--dur-fast) var(--ease-out);
+}
+.settings-modal__close:hover {
+  color: var(--color-error);
+  border-color: var(--color-error-border);
+  background: var(--color-error-surface);
+}
+.settings-modal__body { flex: 1; display: flex; min-height: 0; }
+.settings-tabs {
+  width: 200px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3xs);
+  padding: var(--space-sm);
+  border-right: 1px solid var(--color-rule);
+  overflow-y: auto;
+}
+.settings-tab {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  width: 100%;
+  padding: var(--space-2xs) var(--space-xs);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-ink-2);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out),
+              color var(--dur-fast) var(--ease-out),
+              border-color var(--dur-fast) var(--ease-out);
+}
+.settings-tab:hover { background: var(--color-paper-3); color: var(--color-ink); }
+.settings-tab.active {
+  background: var(--color-paper-3);
+  border-color: var(--color-accent-border-hover);
+  color: var(--color-accent);
+}
+.settings-tab__icon { width: 1.2em; text-align: center; flex-shrink: 0; opacity: 0.85; }
+.settings-tab__label { flex: 1; white-space: nowrap; }
+.settings-tab .set-dot { margin-left: 0; flex-shrink: 0; }
+.settings-panels {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: var(--space-lg);
+}
+.settings-panel { display: none; }
+.settings-panel.active { display: block; }
+.settings-panel__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-2xs);
+}
+.settings-panel__title {
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  letter-spacing: var(--tracking-tight);
+  color: var(--color-ink);
+}
+.settings-panel__hint {
+  margin-bottom: var(--space-sm);
+  font-size: var(--text-xs);
+  line-height: var(--lh-body);
+  color: var(--color-ink-3);
+}
+/* 弹窗内复用原侧边栏区块的内容样式：去掉侧边栏限高，由面板统一滚动 */
+#settingsOverlay .ds-body,
+#settingsOverlay .kb-body {
+  max-height: none;
+  overflow: visible;
+  padding: 0 0 var(--space-2xs);
+}
+#settingsOverlay .ds-upload,
+#settingsOverlay .kb-upload,
+#settingsOverlay .kb-reindex,
+#settingsOverlay .set-actions { padding-left: 0; padding-right: 0; }
+#settingsOverlay .set-body { padding: 0 0 var(--space-2xs); }
+#settingsOverlay .metrics-body { padding: var(--space-2xs) 0; }
+#settingsOverlay .set-group { max-width: 640px; }
+#settingsOverlay .ds-detail { margin-left: 0; margin-right: 0; }
+#settingsOverlay .ds-upload .kb-btn,
+#settingsOverlay .kb-upload .kb-btn,
+#settingsOverlay .kb-reindex .kb-btn,
+#settingsOverlay .set-actions .kb-btn { width: auto; min-width: 200px; padding: 0 var(--space-md); flex: 0 0 auto; }
+#settingsOverlay .upload-progress:empty { display: none; }
+.settings-panels::-webkit-scrollbar, .settings-tabs::-webkit-scrollbar { width: 6px; }
+.settings-panels::-webkit-scrollbar-thumb, .settings-tabs::-webkit-scrollbar-thumb {
+  background: var(--color-rule-2);
+  border-radius: var(--radius-sm);
+}
+@media (max-width: 44rem) {
+  #settingsOverlay .modal-card--settings { width: 94vw; height: min(720px, 92vh); max-height: 92vh; }
+  .settings-modal__head { padding: var(--space-sm) var(--space-md); }
+  .settings-modal__body { flex-direction: column; }
+  .settings-tabs {
+    width: auto;
+    flex-direction: row;
+    border-right: none;
+    border-bottom: 1px solid var(--color-rule);
+    padding: var(--space-2xs) var(--space-sm);
+    overflow-x: auto;
+  }
+  .settings-tab { width: auto; white-space: nowrap; }
+  .settings-panels { padding: var(--space-md); }
 }
 
 /* ── Hamburger / mobile sidebar ── */

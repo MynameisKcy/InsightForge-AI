@@ -33,6 +33,7 @@
     '.scroll-bottom-btn',
     '.hamburger',
     '.theme-cycle',
+    '.btn-settings',
     '.btn-logout',
     '.modal-card',
     '.toast',
@@ -62,6 +63,7 @@
     '.ds-del',
     '.btn-new-session',
     '.theme-cycle',
+    '.btn-settings',
     '.btn-logout'
   ].join(',');
 

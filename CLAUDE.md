@@ -90,7 +90,7 @@ The `/api/chat` endpoint streams events with special tokens: `[THINKING]`, `[SES
 - `GET /api/datasets/{name}/schema` — returns columns, statistics (SUMMARIZE), sample rows
 - `POST /api/datasources/reload` — hot-reload `datasources.yml` database connections into DuckDB
 
-Frontend sidebar panel (`ds-section`) lists datasets, shows schema on click, and uploads files.
+Frontend 「设置」弹窗（侧边栏底部主题切换与登出之间的 `settingsBtn` → `#settingsOverlay`，左侧页签：数据集 / 知识库 / 会话统计 / 模型设置 / 文件管理）承载原侧边栏 5 个分区：数据集页签列表展示、点击展开 schema、上传 CSV/Excel；知识库与文件管理分别对接 `/api/knowledge/*` 与 `/api/files`；模型设置读写 `/api/settings`；会话统计由 SSE `[METRICS]` 实时驱动。
 
 ### Report Export API
 
