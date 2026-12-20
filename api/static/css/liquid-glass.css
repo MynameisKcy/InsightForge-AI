@@ -609,6 +609,8 @@ html[data-theme="light"] #auth-modal .auth-error {
 
 /* ── Sidebar — tinted glass rail ── */
 html[data-theme="light"] .sidebar {
+  width: 320px;
+  min-width: 320px;
   background-color: rgba(239, 245, 242, 0.82);
   -webkit-backdrop-filter: blur(18px) saturate(1.1);
   backdrop-filter: blur(18px) saturate(1.1);
@@ -1086,52 +1088,62 @@ html[data-theme="light"] .main-area {
   background-size: 720px 720px, auto, 40px 40px, 40px 40px;
   background-position: right 0 top 0, center, 0 0, 0 0;
 }
+/* Conversation — Codex-style compact single column:
+   user prompt = soft mist block, assistant = plain flowing text, tight rhythm. */
 html[data-theme="light"] .chat-container {
-  padding: 32px var(--page-gutter) 24px;
-  gap: 24px;
+  padding: 28px var(--page-gutter) 24px;
+  gap: 12px;
+  align-items: center;
 }
-
-/* Messages & bubbles — solid reading cards */
-html[data-theme="light"] .message { gap: 12px; max-width: min(90%, 54rem); }
-html[data-theme="light"] .avatar {
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  border: 1px solid rgba(37, 65, 74, 0.12);
-  background: var(--surface-solid-content);
-  color: var(--color-accent-2);
-  box-shadow: 0 1px 2px rgba(19, 37, 41, 0.04), 0 4px 12px rgba(19, 37, 41, 0.06);
+html[data-theme="light"] .message,
+html[data-theme="light"] .message.user,
+html[data-theme="light"] .message.assistant {
+  align-self: center;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 0;
+  width: 100%;
+  max-width: 52rem;
 }
-html[data-theme="light"] .message.user .avatar {
-  background: var(--color-accent-2);
-  color: var(--color-accent-ink);
-  border-color: var(--color-accent-2);
+html[data-theme="light"] .message .chat-status { flex-basis: 100%; padding: 2px 0 0 2px; }
+html[data-theme="light"] .message > .avatar { display: none; }
+html[data-theme="light"] .message .bubble-wrap {
+  flex: 1;
+  min-width: 0;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
 }
-html[data-theme="light"] .message.assistant .avatar {
-  background: var(--surface-solid-content);
-  color: var(--color-accent-2);
-}
+html[data-theme="light"] .message.user .bubble-wrap { align-items: flex-start; }
 html[data-theme="light"] .bubble {
-  border-radius: var(--radius-lg);
-  padding: 24px;
+  border-radius: 16px;
+  padding: 12px 16px;
   font-family: var(--font-body);
   font-size: 14px;
-  line-height: 1.55;
+  line-height: 1.6;
   color: var(--color-ink-2);
 }
 html[data-theme="light"] .message.user .bubble {
-  background: var(--color-accent-2);
-  color: var(--color-accent-ink);
-  border: 1px solid var(--color-accent-2);
-  border-bottom-right-radius: 8px;
-  box-shadow: 0 8px 24px rgba(19, 37, 41, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-}
-html[data-theme="light"] .message.assistant .bubble {
-  background: var(--surface-solid-content);
-  color: var(--color-ink-2);
+  display: inline-block;
+  max-width: 100%;
+  background: var(--color-glass-mist);
+  color: var(--color-ink);
   border: 1px solid rgba(37, 65, 74, 0.08);
-  border-bottom-left-radius: 8px;
-  box-shadow: 0 1px 2px rgba(19, 37, 41, 0.04), 0 8px 24px rgba(19, 37, 41, 0.06);
+  border-radius: 16px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+html[data-theme="light"] .message.user .bubble p:first-child { margin-top: 0; }
+html[data-theme="light"] .message.user .bubble p:last-child { margin-bottom: 0; }
+html[data-theme="light"] .message.user .bubble:has(.edit-area) { display: block; width: 100%; }
+html[data-theme="light"] .message.assistant .bubble {
+  width: 100%;
+  background: transparent;
+  color: var(--color-ink-2);
+  border: none;
+  border-radius: 0;
+  padding: 2px 0 6px;
+  box-shadow: none;
 }
 html[data-theme="light"] .bubble h1,
 html[data-theme="light"] .bubble h2,
@@ -1170,7 +1182,10 @@ html[data-theme="light"] .bubble tbody tr:nth-child(even) { background: transpar
 html[data-theme="light"] .bubble tbody tr:hover { background: rgba(228, 239, 235, 0.5); }
 html[data-theme="light"] .bubble ul,
 html[data-theme="light"] .bubble ol { padding-left: 24px; margin: 8px 0; }
-html[data-theme="light"] .bubble li { margin: 4px 0; }
+html[data-theme="light"] .bubble li { margin: 2px 0; }
+/* renderMarkdown joins list items with \n→<br>; drop the stray break inside lists */
+html[data-theme="light"] .bubble ul br,
+html[data-theme="light"] .bubble ol br { display: none; }
 html[data-theme="light"] .bubble code {
   background: var(--color-glass-mist);
   padding: 2px 8px;
@@ -1210,40 +1225,44 @@ html[data-theme="light"] .stream-charts iframe {
   margin: 12px 0;
   background: var(--surface-solid-content);
 }
-/* User bubble markdown keeps readable contrast on deep sea */
+/* User prompt markdown on mist block */
 html[data-theme="light"] .message.user .bubble h1,
 html[data-theme="light"] .message.user .bubble h2,
 html[data-theme="light"] .message.user .bubble h3,
 html[data-theme="light"] .message.user .bubble h4,
-html[data-theme="light"] .message.user .bubble strong { color: #FFFFFF; }
-html[data-theme="light"] .message.user .bubble a { color: var(--color-glass-mist); }
+html[data-theme="light"] .message.user .bubble strong { color: var(--color-ink); }
+html[data-theme="light"] .message.user .bubble a { color: var(--color-accent-2); }
 html[data-theme="light"] .message.user .bubble code {
-  background: rgba(255, 255, 255, 0.16);
-  color: #FCFCFA;
+  background: rgba(37, 65, 74, 0.08);
+  color: var(--color-ink);
 }
 html[data-theme="light"] .message.user .bubble pre {
-  background: rgba(19, 37, 41, 0.35);
-  border-color: rgba(255, 255, 255, 0.14);
-  color: #FCFCFA;
+  background: rgba(252, 252, 250, 0.72);
+  border-color: rgba(37, 65, 74, 0.10);
+  color: var(--color-ink-2);
 }
 html[data-theme="light"] .message.user .bubble th {
-  background: rgba(255, 255, 255, 0.08);
-  color: #FCFCFA;
+  background: rgba(37, 65, 74, 0.06);
+  color: var(--color-ink-2);
 }
 html[data-theme="light"] .message.user .bubble th,
-html[data-theme="light"] .message.user .bubble td { border-color: rgba(255, 255, 255, 0.18); }
-html[data-theme="light"] .message.user .bubble tbody tr:hover { background: rgba(255, 255, 255, 0.06); }
-html[data-theme="light"] .message.user .bubble blockquote { color: rgba(252, 252, 250, 0.82); border-left-color: var(--color-glass-mist); }
+html[data-theme="light"] .message.user .bubble td { border-color: rgba(37, 65, 74, 0.12); }
+html[data-theme="light"] .message.user .bubble tbody tr:hover { background: rgba(37, 65, 74, 0.04); }
+html[data-theme="light"] .message.user .bubble blockquote { color: var(--color-ink-2); border-left-color: var(--color-focus); }
 
-/* Message meta & actions */
+/* Message meta & actions — compact, left aligned with the thread column.
+   Per-message timestamps hidden in light theme (Codex-style clean transcript). */
 html[data-theme="light"] .msg-meta {
+  display: none;
   font-family: var(--font-body);
   font-size: 12px;
   letter-spacing: 0.025em;
   color: var(--color-ink-3);
-  margin-top: 8px;
+  margin-top: 4px;
 }
-html[data-theme="light"] .msg-actions { gap: 8px; margin-top: 8px; }
+html[data-theme="light"] .message.user .msg-meta,
+html[data-theme="light"] .message.user .msg-actions { justify-content: flex-start; }
+html[data-theme="light"] .msg-actions { gap: 8px; margin-top: 4px; }
 html[data-theme="light"] .msg-action-btn {
   --lg-blur: 10px;
   padding: 4px 12px;
@@ -1301,15 +1320,15 @@ html[data-theme="light"] .edit-cancel:hover {
   border-color: rgba(85, 123, 121, 0.45);
 }
 html[data-theme="light"] .message.user .bubble .edit-send {
-  background: var(--surface-solid-content);
-  color: var(--color-ink);
-  border-color: var(--surface-solid-content);
+  background: var(--color-ink);
+  color: var(--color-accent-ink);
+  border-color: var(--color-ink);
 }
-html[data-theme="light"] .message.user .bubble .edit-send:hover { color: var(--color-accent-2); }
+html[data-theme="light"] .message.user .bubble .edit-send:hover { background: #2C3737; border-color: #2C3737; }
 html[data-theme="light"] .message.user .bubble .edit-cancel {
-  color: #FCFCFA;
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.4);
+  color: var(--color-ink-2);
+  background: rgba(255, 255, 255, 0.55);
+  border-color: rgba(37, 65, 74, 0.16);
 }
 
 /* ── Floating glass input bar ── */
@@ -1320,7 +1339,7 @@ html[data-theme="light"] .input-area {
 }
 html[data-theme="light"] .input-row {
   --lg-blur: 8px;
-  max-width: 56rem;
+  max-width: 52rem;
   margin: 0 auto;
   padding: 6px;
   gap: 8px;
@@ -1623,8 +1642,11 @@ html[data-theme="light"] .sidebar-overlay { background: rgba(19, 37, 41, 0.45); 
     box-shadow: var(--glass-shadow-floating);
     font-size: 16px;
   }
+  html[data-theme="light"] .sidebar { width: min(320px, 86vw); min-width: 0; }
   html[data-theme="light"] .chat-container { padding-top: 72px; }
-  html[data-theme="light"] .message { max-width: 94%; }
+  html[data-theme="light"] .message,
+  html[data-theme="light"] .message.user,
+  html[data-theme="light"] .message.assistant { max-width: 100%; }
   html[data-theme="light"] .scroll-bottom-btn { right: 16px; bottom: 96px; }
   html[data-theme="light"] .input-area { padding: 8px 16px 16px; }
   html[data-theme="light"] .input-row button { min-width: 72px; padding: 0 18px; }
