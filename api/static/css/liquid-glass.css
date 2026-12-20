@@ -1165,14 +1165,17 @@ html[data-theme="light"] .message.user .bubble {
 html[data-theme="light"] .message.user .bubble p:first-child { margin-top: 0; }
 html[data-theme="light"] .message.user .bubble p:last-child { margin-bottom: 0; }
 html[data-theme="light"] .message.user .bubble:has(.edit-area) { display: block; width: 100%; }
+/* Assistant answer — framed liquid-glass card */
 html[data-theme="light"] .message.assistant .bubble {
   width: 100%;
-  background: transparent;
+  background: rgba(252, 252, 250, 0.72);
+  -webkit-backdrop-filter: blur(14px) saturate(1.08);
+  backdrop-filter: blur(14px) saturate(1.08);
   color: var(--color-ink-2);
-  border: none;
-  border-radius: 0;
-  padding: 2px 0 6px;
-  box-shadow: none;
+  border: 1px solid rgba(37, 65, 74, 0.12);
+  border-radius: 16px;
+  padding: 16px 20px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75), 0 4px 16px rgba(19, 37, 41, 0.06);
 }
 html[data-theme="light"] .bubble h1,
 html[data-theme="light"] .bubble h2,
