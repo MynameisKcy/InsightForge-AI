@@ -1,7 +1,7 @@
 """统一智能客服 /api/chat：SSE 流式响应。
 
 本路由只负责请求解析/auth/deps 接缝/StreamingResponse 组装；流式线协议
-（preamble token、事件路由、断连采样、图表 diff、持久化）在 api/chat_stream.py，
+（preamble token、事件路由、断连采样、请求内图表、持久化）在 api/chat_stream.py，
 线程/心跳桥在 api/sse.py。SSE 协议 token 契约（[SESSION]/[STEP]/[CHART]/[DONE] 等）
 与 api/static/ JS 锁步。
 """
@@ -12,8 +12,6 @@ from api import chat_stream, deps
 from api.auth import require_auth
 from api.errors import error_response
 from utils.cancel_token import CancelToken
-from utils.path_tool import get_abs_path
-from utils.report_paths import CHARTS_DIR
 
 router = APIRouter()
 
@@ -51,7 +49,6 @@ async def api_chat(request: Request, user=Depends(require_auth)):
             new_session=turn.is_new_session,
             cancel=cancel,
             is_disconnected=request.is_disconnected,
-            charts_dir=get_abs_path(CHARTS_DIR),
         ),
         media_type="text/event-stream",
         headers={

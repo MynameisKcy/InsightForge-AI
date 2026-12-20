@@ -7,13 +7,14 @@ agent/memory/is_disconnected 注入，覆盖端点测试够不着的分支——
 """
 import asyncio
 import json
+import threading
+from pathlib import Path
+from queue import Queue
 
 import pytest
 
 from api.chat_stream import (
-    diff_new_charts,
     progress_event_token,
-    snapshot_charts,
     stream_chat_sse,
     thinking_token,
 )
@@ -46,33 +47,6 @@ def test_thinking_token_strips_marker_keeps_frame():
 
 def test_non_thinking_chunk_returns_none():
     assert thinking_token("普通正文。") is None
-
-
-# ── 图表快照 / diff ──
-
-def test_snapshot_and_diff_new_charts(tmp_path):
-    # 目录须在 reports/ 之下：_to_web_path 按 /reports/ 段提取 web URL
-    charts = tmp_path / "reports" / "charts"
-    charts.mkdir(parents=True)
-    (charts / "old.html").write_text("<html>o</html>", encoding="utf-8")
-    (charts / "ignored.png").write_bytes(b"\x89PNG")
-
-    before = snapshot_charts(str(charts))
-    (charts / "new.html").write_text("<html>n</html>", encoding="utf-8")
-
-    new_urls = diff_new_charts(str(charts), before)
-    assert new_urls == ["/reports/charts/new.html"]
-
-
-def test_diff_empty_when_no_new_charts(tmp_path):
-    charts = tmp_path / "charts"
-    charts.mkdir()
-    before = snapshot_charts(str(charts))
-    assert diff_new_charts(str(charts), before) == []
-
-
-def test_snapshot_missing_dir_returns_empty_set(tmp_path):
-    assert snapshot_charts(str(tmp_path / "nope")) == set()
 
 
 # ── 流翻译核心：直测（假 agent/memory/is_disconnected）──
@@ -110,7 +84,7 @@ def _collect(agen):
     return asyncio.run(_run())
 
 
-def _stream(agent, mem, *, disconnected=False, cancel=None, charts_dir="",
+def _stream(agent, mem, *, disconnected=False, cancel=None,
             interval=15.0):
     from utils.cancel_token import CancelToken
     if cancel is None:
@@ -123,7 +97,7 @@ def _stream(agent, mem, *, disconnected=False, cancel=None, charts_dir="",
         agent=agent, memory_service=mem, query="分析", user_id="u1",
         session_id="s1", mem_context=[], new_session=False,
         cancel=cancel, is_disconnected=_is_disc,
-        charts_dir=charts_dir, heartbeat_interval=interval,
+        heartbeat_interval=interval,
     ))
 
 
@@ -175,24 +149,31 @@ def test_stream_pre_cancelled_skips_done_and_memory():
     assert not any("内容。" in line for line in out)
 
 
-# 断连场景：消费侧提前返回后测试 loop 关闭，而 api/sse.py 桥的生产者线程
-# 收尾会无条件再向队列 put（生产环境 uvicorn loop 常驻，永不触发）——
-# 该线程竞态警告是测试环境的固有现象，非被测代码缺陷。
-@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
-def test_stream_disconnect_on_heartbeat_cancels_and_aborts():
+@pytest.mark.parametrize("late_chunks", [(), ("延迟输出。",)], ids=["done-only", "late-chunk"])
+@pytest.mark.filterwarnings("error::pytest.PytestUnhandledThreadExceptionWarning")
+def test_stream_disconnect_on_heartbeat_cancels_and_aborts(late_chunks, caplog):
     mem = _FakeMemory()
     from utils.cancel_token import CancelToken
+
     cancel = CancelToken()
-    # 生产者先出一块然后阻塞，消费侧在心跳间隔检测断连
-    class _SlowAgent(_FakeAgent):
-        def execute_stream(self, *a, **k):
-            yield "唯一一块。"
-            import time
-            time.sleep(0.4)
+    release_producer = threading.Event()
+    producer_threads = Queue()
 
-    agent = _SlowAgent()
-    out = _stream(agent, mem, disconnected=True, cancel=cancel, interval=0.05)
+    def _pause_producer(_emitter):
+        producer_threads.put(threading.current_thread())
+        assert release_producer.wait(timeout=5)
 
+    agent = _FakeAgent(late_chunks, on_start=_pause_producer)
+    try:
+        out = _stream(agent, mem, disconnected=True, cancel=cancel, interval=0.05)
+    finally:
+        # _stream 返回时事件循环已关闭，此时才允许生产者投递。
+        release_producer.set()
+        worker = producer_threads.get(timeout=5)
+        worker.join(timeout=5)
+
+    assert not worker.is_alive()
+    assert "Event loop is closed" not in caplog.text
     assert not any("[DONE]" in line for line in out)
     assert mem.end_calls == []          # 断连不入记忆
     assert cancel.cancelled             # 已通知生产者止损
@@ -200,7 +181,6 @@ def test_stream_disconnect_on_heartbeat_cancels_and_aborts():
     assert "[KEEPALIVE]" not in "".join(out)
 
 
-@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
 def test_stream_disconnect_sampled_every_20_chunks():
     mem = _FakeMemory()
     from utils.cancel_token import CancelToken
@@ -214,18 +194,30 @@ def test_stream_disconnect_sampled_every_20_chunks():
     assert cancel.cancelled
 
 
-def test_stream_new_charts_emitted_and_embedded(tmp_path):
-    charts = tmp_path / "reports" / "charts"
-    charts.mkdir(parents=True)
+def test_stream_new_charts_emitted_and_embedded(monkeypatch, tmp_path):
+    from utils import report_paths
+    from utils.request_context import reset_request_context, set_request_context
 
-    def _write_chart(_emitter):
-        (charts / "trend.html").write_text("<html/>", encoding="utf-8")
+    monkeypatch.setattr(report_paths, "get_abs_path", lambda p: str(tmp_path / p))
+    urls = []
+    token = set_request_context("u1")
+    try:
+        for _ in range(3):
+            path = Path(report_paths.new_artifact_path("charts", "html"))
+            path.write_text("chart", encoding="utf8")
+            urls.append(report_paths.fs_to_web_url(str(path)))
+    finally:
+        reset_request_context(token)
+
+    def _emit(emitter):
+        for url in urls[1:]:
+            emitter.emit("chart", {"url": url})
 
     mem = _FakeMemory()
-    out = _stream(_FakeAgent(["图好了。"], on_start=_write_chart),
-                  mem, charts_dir=str(charts))
-
-    url = "/reports/charts/trend.html"
-    assert f"data: [CHART:{url}]\n\n" in "".join(out)
+    out = _stream(_FakeAgent(["图好了。"], on_start=_emit), mem)
+    assert [frame for frame in out if "[CHART:" in frame] == [
+        f"data: [CHART:{url}]\n\n" for url in urls[1:]
+    ]
     assert out[-1] == "data: [DONE]\n\n"
-    assert url in mem.end_calls[0]["response"]
+    assert mem.end_calls[0]["response"].endswith("\n".join(f"[CHART:{u}]" for u in urls[1:]))
+    assert urls[0] not in mem.end_calls[0]["response"]

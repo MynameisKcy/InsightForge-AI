@@ -3,6 +3,7 @@ Planner Agent: 任务规划与编排 —— 理解用户需求，拆解任务，
 """
 
 import asyncio
+import contextvars
 import os
 import time
 import traceback
@@ -29,6 +30,7 @@ from memory.task_store import TaskRecord, get_task, new_task_id, save_task, upda
 from utils.cancel_token import PipelineCancelledError, raise_if_cancelled
 from utils.logger_handler import logger
 from utils.progress_emitter import get_progress_emitter
+from utils.request_context import reset_request_context, set_request_context
 from utils.tracing import ATTR_STATUS, traced
 
 # ── 阶段级容错（pipeline-fault-tolerance spec）──
@@ -671,12 +673,13 @@ class PlannerAgent(BaseAgent):
         stage_start = time.perf_counter()
         stage_status = "ok"
         timeout = _stage_timeout_seconds()
+        token = set_request_context(ctx.user_id, ctx.session_id)
         try:
             if timeout and timeout > 0:
                 # 每步独立单线程池（串行执行，池仅用于超时控制）；with 会 wait=True
                 # 阻塞至残留线程完成——违背放弃语义，故手动 shutdown(wait=False)。
                 ex = ThreadPoolExecutor(max_workers=1)
-                fut = ex.submit(handler, task, pctx, ctx)
+                fut = ex.submit(contextvars.copy_context().run, handler, task, pctx, ctx)
                 try:
                     fut.result(timeout=timeout)
                 except _FuturesTimeout:
@@ -701,6 +704,7 @@ class PlannerAgent(BaseAgent):
             stage_status = "failed"
             return "failed"
         finally:
+            reset_request_context(token)
             # 无论成功失败都报告时长(失败也占用 wall-clock,优化 ROI 需看见)
             stage_duration_ms = round((time.perf_counter() - stage_start) * 1000, 1)
             self._emit_progress("step_timing", {
@@ -736,6 +740,7 @@ class PlannerAgent(BaseAgent):
         stage_start = time.perf_counter()
         stage_status = "ok"
         timeout = _stage_timeout_seconds()
+        token = set_request_context(ctx.user_id, ctx.session_id)
         try:
             if timeout and timeout > 0:
                 # asyncio.wait_for 包装 to_thread,与原 ThreadPoolExecutor 语义对齐:
@@ -765,6 +770,7 @@ class PlannerAgent(BaseAgent):
             stage_status = "failed"
             return "failed"
         finally:
+            reset_request_context(token)
             # 与同步版完全一致的 step_timing 事件,前端契约不破。
             stage_duration_ms = round((time.perf_counter() - stage_start) * 1000, 1)
             self._emit_progress("step_timing", {

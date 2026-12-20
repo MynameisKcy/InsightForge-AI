@@ -1,67 +1,81 @@
-"""reports/ 静态树位置约定的单一属主（架构评审 R2 候选5）。
-
-图表/报告文件在三个表示之间流转：FS 绝对路径（生成侧落盘）、web URL
-（`/reports/...`，fastapi_server 静态挂载，进 SSE [CHART] 帧与报告 markdown）、
-PNG 兄弟文件（kaleido 在 html 旁产出的栅格图，导出嵌入用）。此前换算散在
-serialization / report_agent / export_agent / charts 四处且口径分叉
-（serialization 认整个 reports 树、report_agent 只认 charts 子树），本模块
-按语义显式命名收敛为一份：
-
-- fs_to_web_url      reports 树内任意 FS 路径 → web URL（serialization/chat_stream）
-- chart_web_url      仅 charts 子树；非图表产物返回 None（report_agent 图表引用）
-- web_url_to_fs      `/reports/` 前缀 URL → FS 绝对路径（export_agent 解析图片引用）
-- png_sibling_path   html → 同名 png 兄弟推导（charts 生成侧 + export 消费侧）
-
-约定：目录常量一律 repo 相对 POSIX 形式，经 `get_abs_path` 落地；
-web 前缀与 fastapi_server 的 `app.mount("/reports", ...)` 锁步。
-"""
+"""Owner-scoped chart, report and export files under the authenticated /reports route."""
+import hashlib
 import os
+import re
+from pathlib import Path
+from uuid import uuid4
 
 from utils.path_tool import get_abs_path
+from utils.request_context import get_user_id
 
 REPORTS_DIR = "reports"
 CHARTS_SUBDIR = "charts"
 CHARTS_DIR = f"{REPORTS_DIR}/{CHARTS_SUBDIR}"
-
 WEB_REPORTS_PREFIX = "/reports"
 WEB_CHARTS_PREFIX = f"{WEB_REPORTS_PREFIX}/{CHARTS_SUBDIR}"
+_ARTIFACT_TYPES = {
+    "charts": {"html", "png"},
+    "reports": {"md"},
+    "exports": {"html", "md", "docx", "pdf"},
+}
 
 
-def fs_to_web_url(path: str) -> str:
-    """reports 树内任意 FS 路径 → web URL；树外路径标准化分隔符后原样返回。
-
-    取路径中首个 `/reports/` 段及其后缀（Windows 反斜杠先标准化）。
-    """
-    normalized = (path or "").replace("\\", "/")
-    idx = normalized.find(WEB_REPORTS_PREFIX + "/")
-    if idx >= 0:
-        return normalized[idx:]
-    return normalized
+def _owner_dir(kind: str, user_id: str) -> Path:
+    # Hashing preserves a stable namespace without putting user names in URLs.
+    owner = hashlib.sha256(user_id.encode("utf-8")).hexdigest()
+    return Path(get_abs_path(REPORTS_DIR)) / kind / owner
 
 
-def chart_web_url(path: str | None) -> str | None:
-    """图表产物的 web URL；仅认 charts 子树——占位符文本/报告等非图表产物返回 None。"""
-    if not path or not isinstance(path, str):
+def is_chart_artifact(path) -> bool:
+    """路径是否位于 charts 产物子树（仅对 owned_artifact 返回的可信路径有意义）。"""
+    return path.parent.parent.name == CHARTS_SUBDIR
+
+
+def new_artifact_path(kind: str, extension: str, user_id: str | None = None) -> str:
+    if extension not in _ARTIFACT_TYPES.get(kind, ()):
+        raise ValueError("Unsupported artifact type")
+    directory = _owner_dir(kind, user_id or get_user_id())
+    if directory.resolve() != directory:
+        raise ValueError("Invalid artifact directory")
+    directory.mkdir(parents=True, exist_ok=True)
+    return str(directory / f"{uuid4().hex}.{extension}")
+
+
+def owned_artifact(url: str, user_id: str) -> Path | None:
+    """Only a server-issued URL in the authenticated user's directory may resolve."""
+    parts = url.split("/")
+    if len(parts) != 5 or parts[:2] != ["", "reports"]:
         return None
-    normalized = path.replace("\\", "/")
-    prefix = WEB_CHARTS_PREFIX + "/"
-    if normalized.startswith(prefix):
-        return normalized
-    idx = normalized.find(prefix)
-    if idx >= 0:
-        return normalized[idx:]
+    kind, owner, name = parts[2:]
+    match = re.fullmatch(r"[0-9a-f]{32}\.([a-z0-9]+)", name)
+    if not match or match[1] not in _ARTIFACT_TYPES.get(kind, ()):
+        return None
+    directory = _owner_dir(kind, user_id)
+    if owner != directory.name:
+        return None
+    path = directory / name
+    try:
+        if path.resolve(strict=True) == path and path.is_file():
+            return path
+    except (OSError, RuntimeError):
+        pass
     return None
 
 
-def web_url_to_fs(url: str) -> str:
-    """`/reports/...` web URL → FS 绝对路径；其余输入原样返回（存在性检查归调用方）。"""
-    if url and url.startswith(WEB_REPORTS_PREFIX + "/"):
-        return get_abs_path(url.lstrip("/"))
-    return url
+def fs_to_web_url(path: str) -> str:
+    """Convert a report path for serialization. Access is checked at delivery."""
+    normalized = (path or "").replace("\\", "/")
+    idx = normalized.find(WEB_REPORTS_PREFIX + "/")
+    return normalized[idx:] if idx >= 0 else normalized
+
+
+def chart_web_url(path: str | None) -> str | None:
+    if path and isinstance(path, str):
+        url = fs_to_web_url(path)
+        if url.startswith(WEB_CHARTS_PREFIX + "/"):
+            return url
+    return None
 
 
 def png_sibling_path(html_path: str) -> str:
-    """html 路径 → 同名 .png 兄弟路径（仅字符串推导，不保证存在）。"""
-    if not html_path:
-        return ""
-    return os.path.splitext(html_path)[0] + ".png"
+    return os.path.splitext(html_path)[0] + ".png" if html_path else ""

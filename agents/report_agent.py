@@ -9,7 +9,7 @@ from datetime import datetime
 from agents.base import BaseAgent
 from utils.logger_handler import logger
 from utils.path_tool import get_abs_path
-from utils.report_paths import chart_web_url
+from utils.report_paths import chart_web_url, new_artifact_path
 
 try:
     from jinja2 import Template
@@ -301,12 +301,7 @@ class ReportAgent(BaseAgent):
 
     def _save_report(self, markdown: str, title: str) -> str:
         """保存报告为 .md 文件。"""
-        output_dir = get_abs_path("reports")
-        os.makedirs(output_dir, exist_ok=True)
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        safe_title = "".join(c for c in title if c.isalnum() or c in " _-")[:30]
-        filename = f"report_{safe_title}_{timestamp}.md"
-        filepath = os.path.join(output_dir, filename)
+        filepath = new_artifact_path("reports", "md")
         with open(filepath, "w", encoding="utf-8") as f:
             f.write(markdown)
         logger.info(f"Report saved to {filepath}")

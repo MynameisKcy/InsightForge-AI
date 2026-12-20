@@ -48,7 +48,7 @@ InsightForge-AI/                     # repo 根 = 唯一 sys.path 根
 ├── templates/  report_template.md   # Jinja2 报告模板
 ├── data/  datasets/  external/      # 上传 / 外部数据落盘
 ├── chroma_db/                       # 向量库持久化
-├── reports/  charts/                # 生成的报告与图表（挂载到 /reports）
+├── reports/  charts/ reports/ exports/  # 按用户隔离的图表/报告/导出产物（经鉴权路由 /reports 下发）
 ├── logs/                            # 按日 .log（无轮转）
 └── tests/                           # 44 个测试文件（319 用例）
 ```
