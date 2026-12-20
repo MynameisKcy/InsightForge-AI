@@ -294,9 +294,17 @@ html:not([data-theme="light"]) .btn-logout:hover {
   border-color: var(--color-rule-2);
 }
 
-/* ── Main area — flat deepest grey (no decorative glow / grid) ── */
+/* ── Main area — deep grey canvas with the light-mode grid + flowing-line
+   backdrop, recoloured as faint white hairlines for dark surfaces. ── */
 html:not([data-theme="light"]) .main-area {
-  background: var(--color-paper);
+  background-color: var(--color-paper);
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='720' height='720' viewBox='0 0 720 720'%3E%3Cg fill='none' stroke='%23FFFFFF' stroke-opacity='.06' stroke-width='1.2'%3E%3Cpath d='M-40 160 C 100 90 190 220 320 160 S 540 80 760 170'/%3E%3Cpath d='M-40 220 C 100 150 190 280 320 220 S 540 140 760 230'/%3E%3Cpath d='M-40 480 C 120 400 220 530 360 470 S 560 390 760 480'/%3E%3Cpath d='M-40 540 C 120 460 220 590 360 530 S 560 450 760 540'/%3E%3C/g%3E%3C/svg%3E"),
+    radial-gradient(55% 38% at 85% 0%, rgba(255, 255, 255, 0.06), transparent 70%),
+    linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 720px 720px, auto, 40px 40px, 40px 40px;
+  background-position: right 0 top 0, center, 0 0, 0 0;
   transition: background-color var(--dur-base) var(--ease-out);
 }
 /* Conversation — 52rem centred thread · 12px rhythm · user prompts on the
