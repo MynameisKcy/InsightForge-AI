@@ -58,6 +58,7 @@ html[data-theme="light"] .input-row,
 html[data-theme="light"] .scroll-bottom-btn,
 html[data-theme="light"] .hamburger,
 html[data-theme="light"] .theme-cycle,
+html[data-theme="light"] .btn-settings,
 html[data-theme="light"] .btn-logout,
 html[data-theme="light"] .modal-card,
 html[data-theme="light"] .toast,
@@ -122,6 +123,7 @@ html.lg-refract[data-theme="light"] .lg-glass {
   html[data-theme="light"] .scroll-bottom-btn,
   html[data-theme="light"] .hamburger,
   html[data-theme="light"] .theme-cycle,
+  html[data-theme="light"] .btn-settings,
   html[data-theme="light"] .btn-logout,
   html[data-theme="light"] .modal-card,
   html[data-theme="light"] .toast,
@@ -737,6 +739,7 @@ html[data-theme="light"] .sidebar-footer {
   border-top: 1px solid rgba(37, 65, 74, 0.08);
 }
 html[data-theme="light"] .theme-cycle,
+html[data-theme="light"] .btn-settings,
 html[data-theme="light"] .btn-logout {
   --lg-blur: 4px;
   height: 44px;
@@ -753,6 +756,7 @@ html[data-theme="light"] .btn-logout {
 }
 html[data-theme="light"] .btn-logout { margin-bottom: 0; }
 html[data-theme="light"] .theme-cycle:hover,
+html[data-theme="light"] .btn-settings:hover,
 html[data-theme="light"] .btn-logout:hover {
   color: var(--color-ink);
   border-color: rgba(85, 123, 121, 0.45);

@@ -117,26 +117,11 @@ async function saveProfile() {
   if (ok) { showToast('已保存', 'success'); closeProfileModal(); }
 }
 
-// ── 可折叠侧边栏分区 ──
-function toggleSection(name) {
-  var suffix = {ds:'Ds', kb:'Kb', set:'Set', metrics:'Metrics'}[name];
-  if (!suffix) return;
-  var body = document.getElementById('sectionBody' + suffix);
-  var chevron = document.getElementById('chevron' + suffix);
-  if (!body || !chevron) return;
-  body.classList.toggle('collapsed');
-  chevron.classList.toggle('collapsed');
-  // 账号设置面板展开时加载掩码配置
-  if (name === 'set' && !body.classList.contains('collapsed')) {
-    loadSettings();
-  }
-}
-// 强制展开某分区（suffix 如 'Ds'/'Files'），上传后让用户立刻看到结果
+// ── 设置弹窗分区切换（原侧边栏折叠分区已迁入设置弹窗）──
+// 上传后调用，保证对应页签处于激活状态（suffix 如 'Ds'/'Files'）
 function _expandSection(suffix) {
-  var body = document.getElementById('sectionBody' + suffix);
-  var chevron = document.getElementById('chevron' + suffix);
-  if (body) body.classList.remove('collapsed');
-  if (chevron) chevron.classList.remove('collapsed');
+  var tab = {Ds: 'datasets', Kb: 'knowledge', Set: 'models', Metrics: 'metrics', Files: 'files'}[suffix];
+  if (tab) switchSettingsTab(tab);
 }
 
 // ── 移动端抽屉 ──
@@ -1191,18 +1176,18 @@ function resolveModal(result) {
 var _setKeyEditing = false;
 var _setThinkingInitial = false;   // 思考开关初始值：未改动则保存时不上传，保留 env/已存值
 async function loadSettingsStatus() {
-  // 登录后查是否已配置；未配置则弹提示横幅 + 侧边栏红点
+  // 登录后查是否已配置；未配置则弹提示横幅 + 设置按钮/页签上的红点
   try {
     var r = await Auth.authedFetch('/api/settings/status', {headers: authHeaders()});
     var d = await r.json();
     var banner = document.getElementById('settingsBanner');
-    var dot = document.getElementById('settingsDot');
+    var dots = document.querySelectorAll('#settingsDot, #settingsBtnDot');
     if (d.authed && !d.configured) {
       if (banner) banner.style.display = 'flex';
-      if (dot) dot.classList.remove('ok');
+      dots.forEach(function(dot) { dot.classList.remove('ok'); });
     } else {
       if (banner) banner.style.display = 'none';
-      if (dot) dot.classList.add('ok');
+      dots.forEach(function(dot) { dot.classList.add('ok'); });
     }
   } catch(e) { console.log('加载配置状态失败:', e); }
 }
@@ -1244,13 +1229,55 @@ function toggleKeyEdit() {
     loadSettings();
   }
 }
+// ── 设置弹窗（数据集 / 知识库 / 会话统计 / 模型设置 / 文件管理） ──
+var _settingsTab = 'datasets';
+var SETTINGS_TABS = {
+  datasets:  { load: function() { loadDatasets(); } },
+  knowledge: { load: function() { loadKbFiles(); } },
+  metrics:   { load: function() {} },            // 实时数据，由 SSE [METRICS] 更新
+  models:    { load: function() { loadSettings(); } },
+  files:     { load: function() { loadAllFiles(); } }
+};
+
+function openSettingsModal(tab) {
+  var ov = document.getElementById('settingsOverlay');
+  if (!ov) return;
+  if (window.innerWidth <= 700) closeSidebar();
+  ov.classList.add('show');
+  switchSettingsTab(tab || _settingsTab);
+  loadSettingsStatus();
+}
+
+function closeSettingsModal() {
+  var ov = document.getElementById('settingsOverlay');
+  if (ov) ov.classList.remove('show');
+}
+
+function switchSettingsTab(tab) {
+  if (!SETTINGS_TABS[tab]) return;
+  _settingsTab = tab;
+  document.querySelectorAll('.settings-tab').forEach(function(btn) {
+    var active = btn.getAttribute('data-settings-tab') === tab;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  document.querySelectorAll('.settings-panel').forEach(function(panel) {
+    panel.classList.toggle('active', panel.getAttribute('data-settings-panel') === tab);
+  });
+  SETTINGS_TABS[tab].load();
+}
+
+// Esc 关闭设置弹窗
+document.addEventListener('keydown', function(e) {
+  if (e.key === 'Escape') {
+    var ov = document.getElementById('settingsOverlay');
+    if (ov && ov.classList.contains('show')) closeSettingsModal();
+  }
+});
+
+// 未配置 LLM 横幅中的「前往配置」入口：打开弹窗并切到模型设置
 function openSettingsPanel() {
-  var body = document.getElementById('sectionBodySet');
-  var chevron = document.getElementById('chevronSet');
-  if (body) body.classList.remove('collapsed');
-  if (chevron) chevron.classList.remove('collapsed');
-  // 与 toggleSection('set') 展开行为一致：加载掩码配置，避免面板空白
-  loadSettings();
+  openSettingsModal('models');
 }
 async function saveSettings() {
   var payload = {
@@ -1287,14 +1314,6 @@ async function saveSettings() {
 }
 
 // ── 文件管理（需求②：统一文本/表格 + 进度 + 状态轮询） ──
-function toggleFilesSection() {
-  var body = document.getElementById('sectionBodyFiles');
-  var chevron = document.getElementById('chevronFiles');
-  if (!body || !chevron) return;
-  body.classList.toggle('collapsed');
-  chevron.classList.toggle('collapsed');
-  if (!body.classList.contains('collapsed')) loadAllFiles();
-}
 async function loadAllFiles() {
   try {
     var r = await Auth.authedFetch('/api/files', {headers: authHeaders()});
