@@ -64,8 +64,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
-<link rel="stylesheet" href="/static/css/tokens.css?v=20260730">
-<link rel="stylesheet" href="/static/css/app.css?v=20260827a">
+<link rel="stylesheet" href="/static/css/tokens.css?v=20261220">
+<link rel="stylesheet" href="/static/css/app.css?v=20261220a">
 <style>
 /* ── 报告导出按钮栏（报告流结束后渲染于报告 bubble 末尾）── */
 .export-bar { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
@@ -78,6 +78,9 @@
 .export-btn:disabled { opacity: .5; cursor: wait; }
 .export-tip { font-size: 12px; color: var(--color-error, #d33); margin-left: 8px; align-self: center; }
 </style>
+<link rel="stylesheet" href="/static/css/liquid-glass.css?v=20261220c">
+<!-- Dark-mode only: StyleKit「macOS 毛玻璃」(macos-vibrancy) skin, gated on html:not([data-theme="light"]). -->
+<link rel="stylesheet" href="/static/css/macos-vibrancy.css?v=20261220a">
 </head>
 <body>
 
@@ -100,144 +103,17 @@
     <div class="no-sessions">暂无会话记录</div>
   </div>
 
-  <!-- ── 数据集管理 ── -->
-  <div class="ds-section">
-    <div class="ds-header" onclick="toggleSection('ds')">
-      <h2><span class="section-chevron collapsed" id="chevronDs">▾</span> 数据集</h2>
-      <span class="ds-count" id="dsCount">—</span>
-    </div>
-    <div class="section-body collapsed" id="sectionBodyDs">
-    <div class="ds-body" id="dsList">
-      <div class="ds-item ds-item--muted">加载中…</div>
-    </div>
-    <div class="ds-upload">
-      <input type="file" id="dsFileInput" accept=".csv,.xlsx,.xls">
-      <button class="kb-btn" onclick="document.getElementById('dsFileInput').click()">＋ 上传 CSV / Excel</button>
-    </div>
-    </div>
-  </div>
-
-  <!-- ── 知识库管理 ── -->
-  <div class="kb-section">
-    <div class="kb-header" onclick="toggleSection('kb')">
-      <h2><span class="section-chevron collapsed" id="chevronKb">▾</span> 知识库</h2>
-      <span class="kb-stats" id="kbStats">—</span>
-    </div>
-    <div class="section-body collapsed" id="sectionBodyKb">
-    <div class="kb-body" id="kbFileList">
-      <div class="kb-file kb-file--muted">加载中…</div>
-    </div>
-    <div class="kb-upload">
-      <input type="file" id="kbFileInput" multiple accept=".txt,.pdf,.docx,.md">
-      <button class="kb-btn" onclick="document.getElementById('kbFileInput').click()">＋ 上传并入库</button>
-    </div>
-    <div class="kb-reindex">
-      <button class="kb-btn kb-btn--solid" onclick="kbReindex()">⟳ 全量重建索引</button>
-    </div>
-    </div>
-  </div>
-
-  <!-- ── 会话统计（Token/成本看板，消费 SSE [METRICS] 事件）── -->
-  <div class="metrics-section">
-    <div class="metrics-header" onclick="toggleSection('metrics')">
-      <h2><span class="section-chevron collapsed" id="chevronMetrics">▾</span> 会话统计</h2>
-    </div>
-    <div class="section-body collapsed" id="sectionBodyMetrics">
-      <div class="metrics-body">
-        <div class="metric-row"><span>输入 Token</span><span id="tokenInput">0</span></div>
-        <div class="metric-row"><span>输出 Token</span><span id="tokenOutput">0</span></div>
-        <div class="metric-row"><span>LLM 调用</span><span id="tokenCalls">0</span></div>
-        <div class="metric-row"><span>估算成本 (¥)</span><span id="tokenCost">0.0000</span></div>
-      </div>
-    </div>
-  </div>
-
-  <!-- ── 账号设置 ── -->
-  <div class="set-section">
-    <div class="set-header" onclick="toggleSection('set')">
-      <h2><span class="section-chevron" id="chevronSet">▾</span> 模型设置 <span class="set-dot" id="settingsDot"></span></h2>
-    </div>
-    <div class="section-body collapsed" id="sectionBodySet">
-      <div class="set-body">
-        <div class="set-group">
-          <div class="set-group-title">LLM 配置</div>
-          <div class="set-field">
-            <label>API Key</label>
-            <div class="set-key-row">
-              <input type="password" id="setApiKey" placeholder="sk-****（掩码显示，点击编辑明文输入）" autocomplete="off">
-              <button class="set-toggle" id="setKeyToggle" onclick="toggleKeyEdit()">编辑</button>
-            </div>
-          </div>
-          <div class="set-field">
-            <label>模型名称（如 qwen-max）</label>
-            <input type="text" id="setChatModel" placeholder="qwen-max">
-          </div>
-          <div class="set-field">
-            <label>思考模式（先推理再回答，更慢；默认关闭，对强制推理模型无效）</label>
-            <input type="checkbox" id="setEnableThinking">
-          </div>
-          <div class="set-field">
-            <label>请求地址 base_url（留空=默认千问官方；填则接入 OpenAI 兼容端点，不限千问）</label>
-            <input type="text" id="setBaseUrl" placeholder="留空使用千问官方">
-          </div>
-        </div>
-        <div class="set-group">
-          <div class="set-group-title">向量配置</div>
-          <div class="set-field">
-            <label>向量模型名称（如 text-embedding-v2）</label>
-            <input type="text" id="setEmbedModel" placeholder="text-embedding-v2">
-          </div>
-          <div class="set-field">
-            <label>向量库 host（可选，留空用本地 ChromaDB）</label>
-            <input type="text" id="setVdbHost" placeholder="（本地模式，留空）">
-          </div>
-          <div class="set-field">
-            <label>向量库 port</label>
-            <input type="text" id="setVdbPort" placeholder="">
-          </div>
-          <div class="set-field">
-            <label>collection / tenant</label>
-            <input type="text" id="setVdbCollection" placeholder="">
-          </div>
-        </div>
-        <div class="set-group">
-          <div class="set-group-title">数据库配置</div>
-          <div class="set-field">
-            <label>本地数据库连接串（SQLite 路径或 MySQL DSN）</label>
-            <input type="text" id="setLocalDb" placeholder="sqlite:///database/memory.db">
-          </div>
-        </div>
-      </div>
-      <div class="set-actions">
-        <button class="kb-btn kb-btn--solid" onclick="saveSettings()">保存</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ── 文件管理（统一文本/表格） ── -->
-  <div class="kb-section">
-    <div class="kb-header" onclick="toggleFilesSection()">
-      <h2><span class="section-chevron" id="chevronFiles">▾</span> 文件管理</h2>
-      <span class="kb-stats" id="filesCount">—</span>
-    </div>
-    <div class="section-body collapsed" id="sectionBodyFiles">
-      <div class="kb-body" id="allFileList" style="max-height:240px;">
-        <div class="kb-file kb-file--muted">加载中…</div>
-      </div>
-      <div class="kb-upload">
-        <input type="file" id="allFileInput" multiple accept=".txt,.pdf,.docx,.md,.csv,.xlsx,.xls">
-        <button class="kb-btn" onclick="document.getElementById('allFileInput').click()">＋ 上传文件（拖拽或选择）</button>
-        <div id="uploadProgress" class="upload-progress"></div>
-      </div>
-    </div>
-  </div>
-
   </div>
   <div class="sidebar-footer">
     <button class="theme-cycle" id="themeToggle" type="button" aria-pressed="false" title="切换主题">
       <svg class="ic ic-moon" width="16" height="16" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22.5 16.5A9.5 9.5 0 0 1 11.5 5.5a9.5 9.5 0 1 0 11 11z"/></svg>
       <svg class="ic ic-sun" width="16" height="16" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="14" cy="14" r="5"/><path d="M14 3v3M14 22v3M3 14h3M22 14h3M5.6 5.6l2.1 2.1M20.3 20.3l2.1 2.1M22.4 5.6l-2.1 2.1M7.7 20.3l-2.1 2.1"/></svg>
       <span class="theme-cycle__label">深色</span>
+    </button>
+    <button class="btn-settings" id="settingsBtn" type="button" onclick="openSettingsModal()" title="设置">
+      <svg class="ic" width="16" height="16" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="14" cy="14" r="4"/><path d="M14 3.5v2.7M14 21.8v2.7M3.5 14h2.7M21.8 14h2.7M6.6 6.6l1.9 1.9M19.5 19.5l1.9 1.9M21.4 6.6l-1.9 1.9M8.5 19.5l-1.9 1.9"/></svg>
+      <span>设置</span>
+      <span class="set-dot" id="settingsBtnDot"></span>
     </button>
     <button class="btn-logout" onclick="logout()"><span>登出</span></button>
   </div>
@@ -267,11 +143,173 @@
   </div>
 </div>
 
+<!-- ── Settings modal：数据集 / 知识库 / 会话统计 / 模型设置 / 文件管理 ── -->
+<div class="modal-overlay settings-overlay" id="settingsOverlay" onclick="if(event.target===this)closeSettingsModal()">
+  <div class="modal-card modal-card--settings" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+    <div class="settings-modal__head">
+      <div>
+        <div class="modal-title" id="settingsModalTitle">设置</div>
+        <div class="settings-modal__sub">数据集、知识库、会话统计、模型设置与文件管理</div>
+      </div>
+      <button class="settings-modal__close" type="button" onclick="closeSettingsModal()" aria-label="关闭设置" title="关闭">✕</button>
+    </div>
+    <div class="settings-modal__body">
+      <nav class="settings-tabs" role="tablist" aria-label="设置分类">
+        <button class="settings-tab active" type="button" role="tab" aria-selected="true" data-settings-tab="datasets" onclick="switchSettingsTab('datasets')">
+          <span class="settings-tab__icon" aria-hidden="true">▤</span><span class="settings-tab__label">数据集</span>
+        </button>
+        <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="knowledge" onclick="switchSettingsTab('knowledge')">
+          <span class="settings-tab__icon" aria-hidden="true">▥</span><span class="settings-tab__label">知识库</span>
+        </button>
+        <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="metrics" onclick="switchSettingsTab('metrics')">
+          <span class="settings-tab__icon" aria-hidden="true">◔</span><span class="settings-tab__label">会话统计</span>
+        </button>
+        <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="models" onclick="switchSettingsTab('models')">
+          <span class="settings-tab__icon" aria-hidden="true">⚙</span><span class="settings-tab__label">模型设置</span>
+          <span class="set-dot" id="settingsDot"></span>
+        </button>
+        <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="files" onclick="switchSettingsTab('files')">
+          <span class="settings-tab__icon" aria-hidden="true">▣</span><span class="settings-tab__label">文件管理</span>
+        </button>
+      </nav>
+      <div class="settings-panels">
+        <!-- 数据集 -->
+        <section class="settings-panel active" role="tabpanel" data-settings-panel="datasets">
+          <div class="settings-panel__head">
+            <h3 class="settings-panel__title">数据集</h3>
+            <span class="ds-count" id="dsCount">—</span>
+          </div>
+          <p class="settings-panel__hint">上传 CSV / Excel 后自动加载到 DuckDB，可用于 SQL 查询与跨数据集关联分析。点击数据集可展开字段结构。</p>
+          <div class="ds-body" id="dsList">
+            <div class="ds-item ds-item--muted">加载中…</div>
+          </div>
+          <div class="ds-upload">
+            <input type="file" id="dsFileInput" accept=".csv,.xlsx,.xls">
+            <button class="kb-btn" onclick="document.getElementById('dsFileInput').click()">＋ 上传 CSV / Excel</button>
+          </div>
+        </section>
+
+        <!-- 知识库 -->
+        <section class="settings-panel" role="tabpanel" data-settings-panel="knowledge">
+          <div class="settings-panel__head">
+            <h3 class="settings-panel__title">知识库</h3>
+            <span class="kb-stats" id="kbStats">—</span>
+          </div>
+          <p class="settings-panel__hint">上传 TXT / PDF / Word / Markdown 文档并向量化入库，供问答检索使用。</p>
+          <div class="kb-body" id="kbFileList">
+            <div class="kb-file kb-file--muted">加载中…</div>
+          </div>
+          <div class="kb-upload">
+            <input type="file" id="kbFileInput" multiple accept=".txt,.pdf,.docx,.md">
+            <button class="kb-btn" onclick="document.getElementById('kbFileInput').click()">＋ 上传并入库</button>
+          </div>
+          <div class="kb-reindex">
+            <button class="kb-btn kb-btn--solid" onclick="kbReindex()">⟳ 全量重建索引</button>
+          </div>
+        </section>
+
+        <!-- 会话统计（Token/成本看板，消费 SSE [METRICS] 事件） -->
+        <section class="settings-panel" role="tabpanel" data-settings-panel="metrics">
+          <div class="settings-panel__head">
+            <h3 class="settings-panel__title">会话统计</h3>
+          </div>
+          <p class="settings-panel__hint">当前对话的 Token 消耗与估算成本，随每次回复实时累计。</p>
+          <div class="metrics-body">
+            <div class="metric-row"><span>输入 Token</span><span id="tokenInput">0</span></div>
+            <div class="metric-row"><span>输出 Token</span><span id="tokenOutput">0</span></div>
+            <div class="metric-row"><span>LLM 调用</span><span id="tokenCalls">0</span></div>
+            <div class="metric-row"><span>估算成本 (¥)</span><span id="tokenCost">0.0000</span></div>
+          </div>
+        </section>
+
+        <!-- 模型设置 -->
+        <section class="settings-panel" role="tabpanel" data-settings-panel="models">
+          <div class="settings-panel__head">
+            <h3 class="settings-panel__title">模型设置</h3>
+          </div>
+          <p class="settings-panel__hint">保存后即时生效，无需重启服务。</p>
+          <div class="set-body">
+            <div class="set-group">
+              <div class="set-group-title">LLM 配置</div>
+              <div class="set-field">
+                <label>API Key</label>
+                <div class="set-key-row">
+                  <input type="password" id="setApiKey" placeholder="sk-****（掩码显示，点击编辑明文输入）" autocomplete="off">
+                  <button class="set-toggle" id="setKeyToggle" onclick="toggleKeyEdit()">编辑</button>
+                </div>
+              </div>
+              <div class="set-field">
+                <label>模型名称（如 qwen-max）</label>
+                <input type="text" id="setChatModel" placeholder="qwen-max">
+              </div>
+              <div class="set-field">
+                <label>思考模式（先推理再回答，更慢；默认关闭，对强制推理模型无效）</label>
+                <input type="checkbox" id="setEnableThinking">
+              </div>
+              <div class="set-field">
+                <label>请求地址 base_url（留空=默认千问官方；填则接入 OpenAI 兼容端点，不限千问）</label>
+                <input type="text" id="setBaseUrl" placeholder="留空使用千问官方">
+              </div>
+            </div>
+            <div class="set-group">
+              <div class="set-group-title">向量配置</div>
+              <div class="set-field">
+                <label>向量模型名称（如 text-embedding-v2）</label>
+                <input type="text" id="setEmbedModel" placeholder="text-embedding-v2">
+              </div>
+              <div class="set-field">
+                <label>向量库 host（可选，留空用本地 ChromaDB）</label>
+                <input type="text" id="setVdbHost" placeholder="（本地模式，留空）">
+              </div>
+              <div class="set-field">
+                <label>向量库 port</label>
+                <input type="text" id="setVdbPort" placeholder="">
+              </div>
+              <div class="set-field">
+                <label>collection / tenant</label>
+                <input type="text" id="setVdbCollection" placeholder="">
+              </div>
+            </div>
+            <div class="set-group">
+              <div class="set-group-title">数据库配置</div>
+              <div class="set-field">
+                <label>本地数据库连接串（SQLite 路径或 MySQL DSN）</label>
+                <input type="text" id="setLocalDb" placeholder="sqlite:///database/memory.db">
+              </div>
+            </div>
+          </div>
+          <div class="set-actions">
+            <button class="kb-btn kb-btn--solid" onclick="saveSettings()">保存</button>
+          </div>
+        </section>
+
+        <!-- 文件管理（统一文本/表格） -->
+        <section class="settings-panel" role="tabpanel" data-settings-panel="files">
+          <div class="settings-panel__head">
+            <h3 class="settings-panel__title">文件管理</h3>
+            <span class="kb-stats" id="filesCount">—</span>
+          </div>
+          <p class="settings-panel__hint">统一查看与管理知识库文档和数据集表格；上传时按扩展名自动分流。</p>
+          <div class="kb-body" id="allFileList">
+            <div class="kb-file kb-file--muted">加载中…</div>
+          </div>
+          <div class="kb-upload">
+            <input type="file" id="allFileInput" multiple accept=".txt,.pdf,.docx,.md,.csv,.xlsx,.xls">
+            <button class="kb-btn" onclick="document.getElementById('allFileInput').click()">＋ 上传文件（拖拽或选择）</button>
+            <div id="uploadProgress" class="upload-progress"></div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script src="/static/js/icons.js?v=20260723"></script>
 <script src="/static/js/auth.js?v=20260723"></script>
 <script src="/static/js/stream_dedup.js?v=20260903"></script>
-<script src="/static/js/app.js?v=20260903d"></script>
+<script src="/static/js/app.js?v=20261220a"></script>
 <script src="/static/js/tasks.js?v=20260903b"></script>
+<script src="/static/js/liquid-glass.js?v=20261220c" defer></script>
 <div class="toast-container" id="toastContainer"></div>
 <div class="modal-overlay" id="modalOverlay">
   <div class="modal-card">
