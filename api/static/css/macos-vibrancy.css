@@ -116,7 +116,7 @@ html:not([data-theme="light"]) {
   --shadow-pop:   0 12px 32px rgba(0, 0, 0, 0.55);
 
   /* Layout */
-  --page-max:  80rem;    /* 1280px */
+  --page-max:  70rem;    /* 1120px — matches light-mode content width */
   --space-2xl: 4rem;     /* 64px */
   --section-gap: 3rem;   /* 48px */
 }
@@ -1196,60 +1196,51 @@ html:not([data-theme="light"]) .export-tip {
    4. Landing page (index.html) + auth modal (auth.css)
    ═══════════════════════════════════════════════════════════════════════════ */
 
-/* ── Vibrancy toolbar: 52px, #3a3a3c fill, 1px white 10% bottom rule, no shadow.
-      Left: three 12px traffic-light dots · centre: serif title · right: tool buttons. ── */
+/* ── Floating vibrancy toolbar — layout matches light mode (floating 64px bar,
+      brand left, actions right); dark keeps its own macOS palette/hairline/radii. ── */
 html:not([data-theme="light"]) .nav-bar {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  position: sticky;
+  top: 12px;
+  z-index: var(--z-sticky-nav);
+  display: flex;
   align-items: center;
-  height: 52px;
-  padding: 0 var(--space-sm);
-  gap: var(--space-sm);
+  justify-content: space-between;
+  width: calc(100% - 32px);
+  max-width: var(--page-max);
+  height: 64px;
+  margin: 12px auto 0;
+  padding: 8px 12px 8px 24px;
+  gap: 16px;
   background: var(--color-paper-3);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
-  border-bottom: 1px solid var(--border-subtle);
-  box-shadow: none;
+  border: 1px solid var(--color-rule-2);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
 }
-html:not([data-theme="light"]) .nav-bar::before {
-  content: "";
-  position: absolute;
-  left: var(--space-sm);
-  top: 50%;
-  transform: translateY(-50%);
-  width: 52px;
-  height: 12px;
-  background:
-    radial-gradient(circle at 6px 6px, #ff5f57 0 5.5px, transparent 6px),
-    radial-gradient(circle at 26px 6px, #febc2e 0 5.5px, transparent 6px),
-    radial-gradient(circle at 46px 6px, #28c840 0 5.5px, transparent 6px);
-  pointer-events: none;
-}
+html:not([data-theme="light"]) .nav-bar::before { display: none; }
 html:not([data-theme="light"]) .nav-brand {
-  grid-column: 2;
-  justify-self: center;
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: var(--text-sm);
+  font-size: 18px;
   letter-spacing: var(--tracking-tight);
   color: var(--color-ink);
   white-space: nowrap;
 }
 html:not([data-theme="light"]) .nav-brand::before { display: none; }
 html:not([data-theme="light"]) .nav-actions {
-  grid-column: 3;
-  justify-self: end;
-  gap: var(--space-2xs);
+  gap: 8px;
 }
 html:not([data-theme="light"]) .nav-btn {
-  height: 30px;
-  padding: 0 var(--space-xs);
+  height: 44px;
+  min-height: 44px;
+  padding: 0 18px;
   border: 1px solid transparent;
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-ink-2);
   font-family: var(--font-body);
-  font-size: var(--text-sm);
+  font-size: 14px;
   font-weight: 500;
   transition: background-color var(--dur-base) var(--ease-out),
               color var(--dur-base) var(--ease-out),
@@ -1285,8 +1276,8 @@ html:not([data-theme="light"]) .nav-btn-workbench:active { background: var(--col
 /* Theme toggle → segmented control: white 6% track, 8px radius, 28px tall,
    selected segment #3a3a3c + inset 0 1px 0 white 6%. */
 html:not([data-theme="light"]) .theme-toggle {
-  height: 28px;
-  padding: 0;
+  height: 44px;
+  padding: 6px;
   background: var(--fill-control);
   border: 1px solid transparent;
   border-radius: var(--radius-lg);
@@ -1306,45 +1297,56 @@ html:not([data-theme="light"]) .theme-toggle__knob {
 }
 html:not([data-theme="light"]) .theme-toggle__icon { top: 7px; }
 
-/* ── Hero — flat deepest grey, no grid wash / glow ── */
+/* ── Hero — layout matches light mode; flat deepest grey, no grid wash / glow ── */
 html:not([data-theme="light"]) .hero {
   background: var(--color-paper);
   border-bottom: 1px solid var(--color-rule);
-  gap: var(--space-xl);
-  padding: var(--space-2xl) var(--page-gutter) var(--space-xl);
+  max-width: var(--page-max);
+  gap: 48px;
+  padding: 56px var(--page-gutter) 48px;
+  align-items: center;
 }
 html:not([data-theme="light"]) .hero__eyebrow {
   font-family: var(--font-body);
-  font-size: var(--text-xs);
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: var(--tracking-micro);
   text-transform: uppercase;
   color: var(--color-ink-3);
+  margin: 0 0 24px;
+  gap: 8px;
 }
 html:not([data-theme="light"]) .hero__eyebrow::before { border-radius: 999px; }
 html:not([data-theme="light"]) .hero h1 {
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: var(--text-display);
-  line-height: var(--lh-tight);
+  font-size: clamp(2.5rem, 1.5rem + 4vw, 3.5rem);
+  line-height: 1.05;
   letter-spacing: var(--tracking-tight);
   color: var(--color-ink);
+  margin: 0 0 24px;
+  max-width: 17ch;
 }
 html:not([data-theme="light"]) .hero h1 .accent-verb { color: var(--color-accent); }
 html:not([data-theme="light"]) .hero__sub {
-  font-size: var(--text-md);
-  line-height: var(--lh-body);
+  font-size: 16px;
+  line-height: 1.55;
   color: var(--color-ink-2);
+  max-width: 46ch;
+  margin: 0 0 32px;
 }
+html:not([data-theme="light"]) .hero__cta { gap: 12px; }
 
 html:not([data-theme="light"]) .btn {
-  height: 34px;
-  padding: 0 var(--space-sm);
+  height: 44px;
+  min-height: 44px;
+  padding: 0 24px;
   border: 1px solid transparent;
   border-radius: var(--radius-md);
   font-family: var(--font-body);
-  font-size: var(--text-sm);
+  font-size: 14px;
   font-weight: 500;
+  gap: 8px;
   transition: background-color var(--dur-base) var(--ease-out),
               color var(--dur-base) var(--ease-out),
               border-color var(--dur-base) var(--ease-out);
@@ -1392,99 +1394,109 @@ html:not([data-theme="light"]) .code-card {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: 1.6;
+  font-size: 13px;
+  line-height: 1.65;
   color: var(--color-ink-2);
 }
 html:not([data-theme="light"]) .code-card__bar {
   background: var(--color-paper-3);
-  padding: var(--space-2xs) var(--space-sm);
+  padding: 12px 24px;
   border-bottom: 1px solid var(--color-rule);
-  font-size: var(--text-xs);
+  font-size: 12px;
   letter-spacing: var(--tracking-mono);
   text-transform: uppercase;
   color: var(--color-ink-3);
 }
 html:not([data-theme="light"]) .code-card__status { color: var(--color-accent-2); font-weight: 500; }
-html:not([data-theme="light"]) .code-card pre { padding: var(--space-sm); }
+html:not([data-theme="light"]) .code-card pre { padding: 24px; font-size: 13px; line-height: 1.65; }
 html:not([data-theme="light"]) .code-card .tok-prompt { color: var(--color-accent); }
 html:not([data-theme="light"]) .code-card .tok-key   { color: var(--color-ink); }
 html:not([data-theme="light"]) .code-card .tok-mut   { color: var(--color-ink-3); }
 html:not([data-theme="light"]) .code-card .tok-str   { color: var(--color-ink-2); }
-/* Colour-only motion contract: no type-in width animation in dark mode — show final line */
+/* Colour-only motion contract: no type-in animation in dark mode — show final line at same width */
 html:not([data-theme="light"]) .code-card .tok-typeline {
-  width: auto;
+  width: 28ch;
   animation: none;
   border-right: 0;
 }
 
-/* ── Features — 1px hairline grid, 10px radius, 16px card padding ── */
+/* ── Features — layout matches light mode (16px card gaps, 24px padding);
+      dark keeps its own hairline-card surface. ── */
 html:not([data-theme="light"]) .features {
-  padding: var(--space-xl) var(--page-gutter) var(--space-2xl);
+  max-width: var(--page-max);
+  padding: 72px var(--page-gutter) 88px;
 }
-html:not([data-theme="light"]) .features__head { margin-bottom: var(--space-lg); }
+html:not([data-theme="light"]) .features__head { margin: 0 0 32px; }
 html:not([data-theme="light"]) .features h2 {
   font-family: var(--font-display);
   font-weight: 400;
-  font-size: var(--text-2xl);
-  line-height: var(--lh-snug);
+  font-size: 28px;
+  line-height: 1.2;
   letter-spacing: var(--tracking-tight);
   color: var(--color-ink);
+  margin: 0 0 8px;
 }
 html:not([data-theme="light"]) .features__sub {
-  font-size: var(--text-md);
-  line-height: var(--lh-body);
+  font-size: 14px;
+  line-height: 1.55;
   color: var(--color-ink-3);
 }
 html:not([data-theme="light"]) .features-grid {
-  gap: 1px;
-  background: var(--color-rule);
-  border: 1px solid var(--color-rule);
-  border-radius: var(--radius-lg);
+  gap: 16px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
 }
 html:not([data-theme="light"]) .feature-card {
   background: var(--color-paper-2);
-  padding: var(--space-sm);
-  gap: var(--space-xs);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  gap: 12px;
 }
 html:not([data-theme="light"]) .feature-card::before { display: none; }
 html:not([data-theme="light"]) .feature-card .mark { color: var(--color-accent); }
 html:not([data-theme="light"]) .feature-card h3 {
   font-family: var(--font-body);
   font-weight: 600;
-  font-size: var(--text-lg);
-  line-height: 1.3;
+  font-size: 20px;
+  line-height: 1.35;
   letter-spacing: 0;
   color: var(--color-ink);
 }
 html:not([data-theme="light"]) .feature-card p,
 html:not([data-theme="light"]) .feature-card .pain,
 html:not([data-theme="light"]) .feature-card .solution {
-  font-size: var(--text-sm);
-  line-height: var(--lh-body);
+  font-size: 14px;
+  line-height: 1.55;
   color: var(--color-ink-2);
 }
 html:not([data-theme="light"]) .feature-card .pain { color: var(--color-ink-3); }
 html:not([data-theme="light"]) .feature-card .card-label {
   font-family: var(--font-body);
-  font-size: var(--text-xs);
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: var(--tracking-mono);
   text-transform: uppercase;
   color: var(--color-ink-3);
+  margin-right: 8px;
 }
 html:not([data-theme="light"]) .feature-card .card-label--accent { color: var(--color-accent); }
 html:not([data-theme="light"]) .feature-card .scenario {
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: var(--lh-body);
+  font-size: 12px;
+  line-height: 1.55;
   color: var(--color-ink-3);
+  margin-top: 8px;
 }
 html:not([data-theme="light"]) .feature-card .scenario::before { border-radius: 999px; }
 html:not([data-theme="light"]) .roadmap-chip {
-  padding: 2px var(--space-2xs);
+  gap: 8px;
+  margin-top: 8px;
+  padding: 4px 12px;
   font-family: var(--font-body);
-  font-size: var(--text-xs);
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: var(--tracking-mono);
   text-transform: uppercase;
@@ -1502,24 +1514,27 @@ html:not([data-theme="light"]) .roadmap-chip::before {
 /* ── Footer ── */
 html:not([data-theme="light"]) .site-footer {
   border-top: 1px solid var(--color-rule);
-  padding: var(--space-xl) var(--page-gutter) var(--space-lg);
+  padding: 64px var(--page-gutter) 32px;
   background: var(--color-paper);
 }
+html:not([data-theme="light"]) .site-footer__inner { gap: 24px; }
 html:not([data-theme="light"]) .site-footer__statement {
   font-family: var(--font-display);
   font-weight: 400;
-  font-size: 1.5rem;
-  line-height: var(--lh-snug);
+  font-size: clamp(28px, 1.6rem + 1.8vw, 40px);
+  line-height: 1.18;
   letter-spacing: var(--tracking-tight);
   color: var(--color-ink);
+  max-width: 30ch;
 }
 html:not([data-theme="light"]) .site-footer__meta {
   font-family: var(--font-body);
-  font-size: var(--text-xs);
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: var(--tracking-mono);
   text-transform: uppercase;
   color: var(--color-ink-3);
+  gap: 12px 16px;
 }
 html:not([data-theme="light"]) .site-footer__meta a { color: var(--color-ink-3); border-bottom-color: transparent; }
 html:not([data-theme="light"]) .site-footer__meta a:hover { color: var(--color-ink); border-bottom-color: transparent; }
@@ -1537,41 +1552,47 @@ html:not([data-theme="light"]) #auth-modal .auth-card {
   border: 1px solid var(--color-rule-2);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-panel);
-  padding: var(--space-lg) var(--space-lg) var(--space-md);
+  padding: 32px 32px 28px;
   color: var(--color-ink-2);
 }
 html:not([data-theme="light"]) #auth-modal .auth-card::before { display: none; }
 html:not([data-theme="light"]) #auth-modal .auth-card h2 {
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: var(--text-xl);
-  line-height: var(--lh-snug);
+  font-size: 28px;
+  line-height: 1.2;
   letter-spacing: var(--tracking-tight);
   color: var(--color-ink);
+  gap: 8px;
+  margin: 0 0 8px;
 }
 html:not([data-theme="light"]) #auth-modal .auth-card h2 svg { color: var(--color-accent); }
 html:not([data-theme="light"]) #auth-modal .auth-card .sub {
-  font-size: var(--text-sm);
+  font-size: 14px;
+  line-height: 1.5;
   color: var(--color-ink-3);
+  margin: 0 0 24px;
 }
+html:not([data-theme="light"]) #auth-modal .form-group { margin: 0 0 16px; }
 html:not([data-theme="light"]) #auth-modal .form-group label {
   font-family: var(--font-body);
-  font-size: var(--text-xs);
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: var(--tracking-mono);
   text-transform: uppercase;
   color: var(--color-ink-3);
+  margin: 0 0 8px;
 }
 html:not([data-theme="light"]) #auth-modal .form-group input[type="text"],
 html:not([data-theme="light"]) #auth-modal .form-group input[type="password"] {
-  height: 36px;
-  padding: 0 var(--space-xs);
+  height: 48px;
+  padding: 0 20px;
   background: var(--surface-vibrancy);
   border: 1px solid var(--color-rule-2);
   border-radius: var(--radius-md);
   color: var(--color-ink);
   font-family: var(--font-body);
-  font-size: var(--text-sm);
+  font-size: 14px;
   transition: border-color var(--dur-base) var(--ease-out),
               background-color var(--dur-base) var(--ease-out);
 }
@@ -1585,13 +1606,15 @@ html:not([data-theme="light"]) #auth-modal .form-group input:focus {
 html:not([data-theme="light"]) #auth-modal .form-group-check { color: var(--color-ink-3); }
 html:not([data-theme="light"]) #auth-modal .form-group-check label {
   font-family: var(--font-body);
-  font-size: var(--text-sm);
+  font-size: 14px;
   font-weight: 400;
   letter-spacing: 0;
   text-transform: none;
   color: var(--color-ink-3);
 }
 html:not([data-theme="light"]) #auth-modal .form-group-check input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
   border: 1px solid var(--color-rule-2);
   border-radius: var(--radius-sm);
   background: var(--surface-vibrancy);
@@ -1607,13 +1630,14 @@ html:not([data-theme="light"]) #auth-modal .form-group-check input[type="checkbo
   border-bottom-color: #ffffff;
 }
 html:not([data-theme="light"]) #auth-modal .btn {
-  height: 34px;
+  height: 48px;
+  margin-top: 8px;
   background: var(--color-accent);
   color: #ffffff;
   border: 1px solid transparent;
   border-radius: var(--radius-md);
   font-family: var(--font-body);
-  font-size: var(--text-sm);
+  font-size: 14px;
   font-weight: 500;
   transition: background-color var(--dur-base) var(--ease-out);
 }
@@ -1626,7 +1650,8 @@ html:not([data-theme="light"]) #auth-modal .btn:disabled {
   opacity: 1;
 }
 html:not([data-theme="light"]) #auth-modal .auth-toggle {
-  font-size: var(--text-sm);
+  margin-top: 16px;
+  font-size: 14px;
   color: var(--color-ink-3);
   border-bottom: 1px solid transparent;
   transition: color var(--dur-base) var(--ease-out),
@@ -1641,7 +1666,8 @@ html:not([data-theme="light"]) #auth-modal .auth-error {
   border: 1px solid var(--color-error-border);
   border-radius: var(--radius-md);
   color: var(--color-error-ink);
-  font-size: var(--text-sm);
+  padding: 10px 16px;
+  font-size: 14px;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -1665,18 +1691,23 @@ html:not([data-theme="light"]) #auth-modal .auth-error {
    ═══════════════════════════════════════════════════════════════════════════ */
 @media (max-width: 48rem) {
   html:not([data-theme="light"]) .nav-bar {
-    display: flex;
-    justify-content: space-between;
-    padding: 0 var(--page-gutter);
+    height: 56px;
+    padding: 5px 8px 5px 16px;
+    width: calc(100% - 16px);
+    top: 8px;
+    margin-top: 8px;
   }
-  html:not([data-theme="light"]) .nav-bar::before { display: none; }
-  html:not([data-theme="light"]) .nav-brand { justify-self: auto; font-size: var(--text-sm); }
-  html:not([data-theme="light"]) .nav-actions { justify-self: auto; }
-  html:not([data-theme="light"]) .features-grid { grid-template-columns: minmax(0, 1fr); }
+  html:not([data-theme="light"]) .nav-brand { font-size: 16px; }
+  html:not([data-theme="light"]) .nav-btn { height: 44px; padding: 0 12px; font-size: 12px; }
+  html:not([data-theme="light"]) .theme-toggle { height: 44px; padding: 5px; }
   html:not([data-theme="light"]) .hero {
-    padding: var(--space-xl) var(--page-gutter) var(--space-lg);
+    padding: 40px var(--page-gutter) 32px;
+    gap: 32px;
     grid-template-columns: minmax(0, 1fr);
   }
+  html:not([data-theme="light"]) .features { padding: 48px var(--page-gutter) 64px; }
+  html:not([data-theme="light"]) .site-footer { padding: 48px var(--page-gutter) 24px; }
+  html:not([data-theme="light"]) .features-grid { grid-template-columns: minmax(0, 1fr); }
 }
 /* Workbench mobile drawer / thread — mirrors light-mode responsive layout */
 @media (max-width: 44rem) {
@@ -1690,6 +1721,5 @@ html:not([data-theme="light"]) #auth-modal .auth-error {
   html:not([data-theme="light"]) .input-row button { min-width: 72px; padding: 0 18px; }
 }
 @media (max-width: 30rem) {
-  html:not([data-theme="light"]) .btn,
-  html:not([data-theme="light"]) .nav-btn { height: 32px; }
+  html:not([data-theme="light"]) #auth-modal .auth-card { padding: 24px 20px 20px; }
 }

@@ -3,6 +3,7 @@
    Hallmark · genre: modern-minimal · macrostructure: Workbench · theme: custom (sci-tech) */
 
 /* ── Base ── */
+*, *::before, *::after { box-sizing: border-box; } /* 双主题统一盒模型，避免明暗布局尺寸漂移 */
 html, body { overflow-x: clip; }                 /* gate 34 — no horizontal scroll, use clip not hidden */
 body {
   margin: 0;
