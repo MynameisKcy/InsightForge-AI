@@ -9,10 +9,10 @@
 ## 界面预览
 
 <p align="center">
-  <img src="./docs/imgs/index1.png" width="100%" alt="InsightForge 落地页 - 暗夜主题">
+  <img src="./docs/imgs/landing-light.png" width="100%" alt="InsightForge 落地页 - 暖阳主题">
 </p>
 
-更多界面截图（落地页双主题、工作台对话 / 图表 / 报告导出）见 [界面展示](docs/INTERFACE_SHOWCASE.md)。
+更多界面截图（落地页、工作台与配置页的暗夜 / 暖阳双主题）见 [界面展示](docs/INTERFACE_SHOWCASE.md)。
 
 ---
 
