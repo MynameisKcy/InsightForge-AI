@@ -7,9 +7,8 @@ fake ReactAgent 的 execute_stream 为同步生成器（_stream_with_heartbeat �
 [KEEPALIVE] 心跳因 interval=15s 硬编码不做专测（需 >15s 长测，性价比低）。
 """
 import json
-import os
+from pathlib import Path
 
-import api.routes.chat as chat_routes
 from memory.service import MemoryTurnContext
 
 
@@ -126,30 +125,30 @@ def test_chat_step_progress_event(client, auth_headers, swap_srv_seam):
     ]
 
 
-def test_chat_emits_new_chart_url(client, auth_headers, swap_srv_seam, monkeypatch, tmp_path):
-    charts_dir = tmp_path / "reports" / "charts"
-    charts_dir.mkdir(parents=True)
-    # 路由经模块级 get_abs_path("reports/charts") 定位图表目录 → 指到 tmp
-    monkeypatch.setattr(chat_routes, "get_abs_path", lambda p: str(tmp_path / p))
+def test_chat_emits_new_chart_url(client, auth, swap_srv_seam, monkeypatch, tmp_path):
+    from utils import report_paths
+    from utils.request_context import reset_request_context, set_request_context
 
-    def _write_chart(_emitter):
-        # 模拟 VisualizationAgent 在流执行期间落盘新图表（预扫描之后写入才算新图）
-        (charts_dir / "trend_20260817.html").write_text(
-            "<html>chart</html>", encoding="utf-8")
+    monkeypatch.setattr(report_paths, "get_abs_path", lambda p: str(tmp_path / p))
+    token = set_request_context(auth["user_id"])
+    try:
+        path = Path(report_paths.new_artifact_path("charts", "html"))
+        path.write_text("<html>chart</html>", encoding="utf-8")
+    finally:
+        reset_request_context(token)
+    url = report_paths.fs_to_web_url(str(path))
+
+    def _emit_chart(emitter):
+        emitter.emit("chart", {"url": url})
 
     mem = _FakeMemoryService()
-    agent = _FakeReactAgent(chunks=["图已生成。"], on_start=_write_chart)
+    agent = _FakeReactAgent(chunks=["图已生成。"], on_start=_emit_chart)
     swap_srv_seam("_get_memory_service", lambda *a, **k: mem)
     swap_srv_seam("_get_react_agent", lambda uid: agent)
-
-    r = client.post("/api/chat", json={"query": "画个图"}, headers=auth_headers)
-
-    assert r.status_code == 200
-    web_url = "/reports/charts/trend_20260817.html"
-    assert f"data: [CHART:{web_url}]\n\n" in r.text
-    # 图表 URL 嵌入记忆，历史会话加载时可恢复图表
-    assert web_url in mem.end_calls[0]["response"]
-    assert os.path.isfile(str(charts_dir / "trend_20260817.html"))
+    response = client.post("/api/chat", json={"query": "画个图"}, headers=auth["headers"])
+    assert response.status_code == 200
+    assert f"data: [CHART:{url}]\n\n" in response.text
+    assert url in mem.end_calls[0]["response"]
 
 
 def test_chat_error_token_on_agent_failure(client, auth_headers, swap_srv_seam):

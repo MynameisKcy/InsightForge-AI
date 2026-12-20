@@ -10,7 +10,10 @@ _pdf_inline / _md_to_html 各自负责——解析器不做行内转换。
 import base64
 import os
 import re
-from datetime import datetime
+from html import escape
+from io import BytesIO
+
+from PIL import Image as PILImage
 
 from agents.base import BaseAgent
 from agents.markdown_blocks import (
@@ -27,8 +30,13 @@ from agents.markdown_blocks import (
     Table as MdTable,
 )
 from utils.logger_handler import logger
-from utils.path_tool import get_abs_path
-from utils.report_paths import png_sibling_path, web_url_to_fs
+from utils.report_paths import (
+    WEB_CHARTS_PREFIX,
+    new_artifact_path,
+    owned_artifact,
+    png_sibling_path,
+)
+from utils.request_context import get_user_id
 
 # 延迟导入，优雅降级
 _docx_available = True
@@ -67,7 +75,8 @@ except ImportError:
 _cjk_font_registered = False
 _cjk_font_name = None  # 注册成功后的字体名，None 表示未注册
 
-EXPORT_DIR = "reports"
+_MAX_PNG_BYTES = 8 * 1024 * 1024
+_MAX_PNG_PIXELS = 8_000_000
 
 
 def _assert_export_path(filepath: str) -> None:
@@ -83,16 +92,14 @@ def _assert_export_path(filepath: str) -> None:
         raise PermissionError(reason)
 
 
-def _ensure_export_dir(subdir: str = "") -> str:
-    path = get_abs_path(os.path.join(EXPORT_DIR, subdir))
-    os.makedirs(path, exist_ok=True)
-    return path
-
-
 class ExportAgent(BaseAgent):
     """导出 Agent：将 Markdown 报告导出为 Word、PDF、HTML、Markdown 文件。"""
 
     name = "export_agent"
+
+    def __init__(self, user_id=None, model=None):
+        super().__init__(user_id=user_id, model=model)
+        self._user_id = user_id
 
     def run(self, input_data: dict) -> dict:
         """
@@ -172,47 +179,45 @@ class ExportAgent(BaseAgent):
 
     # ── 图表图片解析（Plotly 图表为交互式 HTML，导出需栅格 PNG）──
 
-    def _resolve_chart_image(self, ref: str) -> str | None:
-        """把 markdown 图片引用解析为本地 PNG 文件路径；无法解析返回 None。
-
-        ref 可能是 Web URL（/reports/charts/foo.png|.html）、FS 绝对路径、或占位符文本。
-        位置约定（web→FS、html→同名 png）属主在 utils/report_paths.py。
-        .html 引用会查找同名 .png（kaleido 在图表生成时产出的栅格图）。
-        """
-        if not ref:
+    def _resolve_chart_image(self, ref: str) -> bytes | None:
+        """Read a bounded PNG from a generated chart URL owned by this request."""
+        if not ref.startswith(WEB_CHARTS_PREFIX + "/"):
             return None
-        local = web_url_to_fs(ref)
-        if not local or not os.path.exists(local):
+        png_url = png_sibling_path(ref) if ref.endswith(".html") else ref
+        if not png_url.endswith(".png"):
             return None
-        low = local.lower()
-        if low.endswith(".png"):
-            return local
-        if low.endswith(".html"):
-            png = png_sibling_path(local)
-            return png if os.path.exists(png) else None
-        return None
+        path = owned_artifact(png_url, self._user_id or get_user_id())
+        if path is None:
+            return None
+        try:
+            with path.open("rb") as stream:
+                data = stream.read(_MAX_PNG_BYTES + 1)
+            if len(data) > _MAX_PNG_BYTES:
+                return None
+            with PILImage.open(BytesIO(data), formats=["PNG"]) as im:
+                if im.width * im.height > _MAX_PNG_PIXELS or im.n_frames != 1:
+                    return None
+                im.verify()
+            with PILImage.open(BytesIO(data), formats=["PNG"]) as im:
+                im.load()
+            return data
+        except (OSError, ValueError, SyntaxError, PILImage.DecompressionBombError):
+            return None
 
-    def _png_data_uri(self, png_path: str) -> str:
-        """PNG 文件 -> base64 data URI（供 HTML/MD 自包含嵌入）。"""
-        with open(png_path, "rb") as f:
-            b64 = base64.b64encode(f.read()).decode("ascii")
-        return f"data:image/png;base64,{b64}"
+    def _png_data_uri(self, png: bytes) -> str:
+        return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
 
-    def _scaled_image(self, png_path: str, max_w_mm: float = 160, max_h_mm: float = 110):
-        """reportlab Image 流对象，按原始宽高保比缩放到 max_w×max_h 框内。"""
-        from PIL import Image as PILImage
-        with PILImage.open(png_path) as im:
+    def _scaled_image(self, png: bytes, max_w_mm: float = 160, max_h_mm: float = 110):
+        with PILImage.open(BytesIO(png)) as im:
             iw, ih = im.size
         max_w = max_w_mm * mm
         max_h = max_h_mm * mm
         scale = min(max_w / iw, max_h / ih)
-        return RLImage(png_path, width=iw * scale, height=ih * scale)
+        return RLImage(BytesIO(png), width=iw * scale, height=ih * scale)
 
     def _export_markdown(self, markdown: str, title: str) -> str:
         """导出为 .md 文件（图表图片内联为 base64 data URI，自包含可离线查看）。"""
-        output_dir = _ensure_export_dir("markdown")
-        filename = _make_filename(title, "md")
-        filepath = os.path.join(output_dir, filename)
+        filepath = new_artifact_path("exports", "md", self._user_id)
         _assert_export_path(filepath)
         content = self._inline_images_as_data_uri(markdown)
         with open(filepath, "w", encoding="utf-8") as f:
@@ -229,7 +234,7 @@ class ExportAgent(BaseAgent):
                 try:
                     return f"![{alt}]({self._png_data_uri(png)})"
                 except Exception as e:
-                    logger.warning(f"MD image inline failed ({png}): {e}")
+                    logger.warning(f"MD image inline failed: {e}")
             return m.group(0)
         return re.sub(r"!\[(.*?)\]\((.*?)\)", repl, markdown)
 
@@ -248,9 +253,7 @@ class ExportAgent(BaseAgent):
         for block in parse_markdown_blocks(markdown):
             self._render_docx_block(doc, block)
 
-        output_dir = _ensure_export_dir("word")
-        filename = _make_filename(title, "docx")
-        filepath = os.path.join(output_dir, filename)
+        filepath = new_artifact_path("exports", "docx", self._user_id)
         _assert_export_path(filepath)
         doc.save(filepath)
         logger.info(f"Word exported to {filepath}")
@@ -278,9 +281,9 @@ class ExportAgent(BaseAgent):
             png = self._resolve_chart_image(block.ref)
             if png:
                 try:
-                    doc.add_picture(png, width=Inches(5.5))
+                    doc.add_picture(BytesIO(png), width=Inches(5.5))
                 except Exception as e:
-                    logger.warning(f"docx add_picture failed ({png}): {e}")
+                    logger.warning(f"docx add_picture failed: {e}")
                     doc.add_paragraph(f"（图表：{block.alt or '图'}，无法嵌入）")
             else:
                 doc.add_paragraph(f"（图表：{block.alt or '图'}）")
@@ -325,9 +328,7 @@ class ExportAgent(BaseAgent):
             logger.warning("reportlab not available, skipping PDF export")
             return None
 
-        output_dir = _ensure_export_dir("pdf")
-        filename = _make_filename(title, "pdf")
-        filepath = os.path.join(output_dir, filename)
+        filepath = new_artifact_path("exports", "pdf", self._user_id)
         _assert_export_path(filepath)
 
         cjk = self._register_cjk_font()
@@ -349,7 +350,7 @@ class ExportAgent(BaseAgent):
         body_style = ParagraphStyle("CustomBody", parent=styles["Normal"],
                                     fontName=font_for_pdf, fontSize=10, leading=14, spaceAfter=6)
 
-        story.append(Paragraph(title, title_style))
+        story.append(Paragraph(escape(title), title_style))
         story.append(Spacer(1, 6*mm))
 
         for block in parse_markdown_blocks(markdown):
@@ -366,7 +367,7 @@ class ExportAgent(BaseAgent):
     @staticmethod
     def _pdf_inline(text: str) -> str:
         """行内标记 → reportlab 支持的迷你 HTML 标签。"""
-        text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
+        text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", escape(text))
         text = re.sub(r"\*(.+?)\*", r"<i>\1</i>", text)
         text = re.sub(r"`(.+?)`", r"<font face='Courier'>\1</font>", text)
         return text
@@ -390,10 +391,10 @@ class ExportAgent(BaseAgent):
                     story.append(self._scaled_image(png))
                     story.append(Spacer(1, 4 * mm))
                 except Exception as e:
-                    logger.warning(f"pdf image failed ({png}): {e}")
-                    story.append(Paragraph(f"（图表：{block.alt or '图'}，无法嵌入）", body_style))
+                    logger.warning(f"pdf image failed: {e}")
+                    story.append(Paragraph(f"（图表：{escape(block.alt or '图')}，无法嵌入）", body_style))
             else:
-                story.append(Paragraph(f"（图表：{block.alt or '图'}）", body_style))
+                story.append(Paragraph(f"（图表：{escape(block.alt or '图')}）", body_style))
         elif isinstance(block, ListItem):
             clean = self._pdf_inline(block.text)
             if block.ordered:
@@ -427,9 +428,7 @@ class ExportAgent(BaseAgent):
 
     def _export_html(self, markdown: str, title: str) -> str:
         """导出为 HTML 文件（用基本 Markdown→HTML 转换）。"""
-        output_dir = _ensure_export_dir("html")
-        filename = _make_filename(title, "html")
-        filepath = os.path.join(output_dir, filename)
+        filepath = new_artifact_path("exports", "html", self._user_id)
         _assert_export_path(filepath)
 
         html = self._md_to_html(markdown, title)
@@ -443,7 +442,7 @@ class ExportAgent(BaseAgent):
         html_lines = [
             "<!DOCTYPE html>",
             "<html><head><meta charset='utf-8'>",
-            f"<title>{title}</title>",
+            f"<title>{escape(title)}</title>",
             "<style>",
             "body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 800px; margin: 0 auto; padding: 20px; line-height: 1.6; }",
             "h1 { border-bottom: 2px solid #333; padding-bottom: 8px; }",
@@ -467,16 +466,16 @@ class ExportAgent(BaseAgent):
                 html_lines.append("")
             elif isinstance(block, Heading):
                 close_table()
-                html_lines.append(f"<h{block.level}>{block.text}</h{block.level}>")
+                html_lines.append(f"<h{block.level}>{escape(block.text)}</h{block.level}>")
             elif isinstance(block, MdTable):
                 if not state["in_table"]:
                     html_lines.append("<table><thead>")
                     state["in_table"] = True
-                cleaned_header = [self._html_clean(c) for c in block.header]
+                cleaned_header = [escape(c) for c in block.header]
                 html_lines.append(f"<tr><th>{'</th><th>'.join(cleaned_header)}</th></tr>")
                 html_lines.append("</thead><tbody>")
                 for row in block.rows:
-                    cleaned = [self._html_clean(c) for c in row]
+                    cleaned = [escape(c) for c in row]
                     html_lines.append(f"<tr><td>{'</td><td>'.join(cleaned)}</td></tr>")
             elif isinstance(block, HorizontalRule):
                 close_table()
@@ -489,22 +488,22 @@ class ExportAgent(BaseAgent):
                     try:
                         src = self._png_data_uri(png)
                     except Exception as e:
-                        logger.warning(f"html image data-uri failed ({png}): {e}")
+                        logger.warning(f"html image data-uri failed: {e}")
                         src = ""
                 if src:
-                    html_lines.append(f'<img src="{src}" alt="{self._html_clean(block.alt)}">')
+                    html_lines.append(f'<img src="{src}" alt="{escape(block.alt)}">')
                 else:
-                    html_lines.append(f"<p>（图表：{block.alt or '图'}）</p>")
+                    html_lines.append(f"<p>（图表：{escape(block.alt or '图')}）</p>")
             elif isinstance(block, ListItem):
                 close_table()
-                clean = self._html_clean(block.text)
+                clean = escape(block.text)
                 clean = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", clean)
                 clean = re.sub(r"\*(.+?)\*", r"<em>\1</em>", clean)
                 clean = re.sub(r"`(.+?)`", r"<code>\1</code>", clean)
                 html_lines.append(f"<li>{clean}</li>")
             else:  # MdParagraph
                 close_table()
-                clean = self._html_clean(block.text)
+                clean = escape(block.text)
                 clean = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", clean)
                 clean = re.sub(r"\*(.+?)\*", r"<em>\1</em>", clean)
                 clean = re.sub(r"`(.+?)`", r"<code>\1</code>", clean)
@@ -513,16 +512,3 @@ class ExportAgent(BaseAgent):
         close_table()
         html_lines.append("</body></html>")
         return "\n".join(html_lines)
-
-    @staticmethod
-    def _html_clean(text: str) -> str:
-        """HTML 转义。"""
-        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
-
-def _make_filename(title: str, ext: str) -> str:
-    """生成安全文件名。"""
-    safe = re.sub(r"[^\w\s-]", "", title)
-    safe = re.sub(r"[-\s]+", "_", safe.strip())[:50]
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    return f"{safe}_{timestamp}.{ext}"

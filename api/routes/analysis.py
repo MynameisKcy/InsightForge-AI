@@ -1,5 +1,6 @@
 """数据分析与报告导出：/api/analysis（ADR-0001 已弃用）、/api/report/export。"""
 import os
+import re
 import traceback
 
 from fastapi import APIRouter, Depends, Request
@@ -10,10 +11,31 @@ from api.auth import require_auth
 from api.errors import error_response
 from api.serialization import _normalize_paths, _sanitize_result
 from utils.logger_handler import logger
+from utils.report_paths import WEB_REPORTS_PREFIX, is_chart_artifact, owned_artifact
 
 router = APIRouter()
 
 _EXPORT_FORMATS = {"md", "docx", "pdf", "html"}
+
+
+_ARTIFACT_HEADERS = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+
+
+@router.get(WEB_REPORTS_PREFIX + "/{artifact:path}")
+def download_artifact(artifact: str, user=Depends(require_auth)):
+    path = owned_artifact(f"{WEB_REPORTS_PREFIX}/{artifact}", user["user_id"])
+    if path is None:
+        return error_response("文件不存在", 404)
+    if is_chart_artifact(path):
+        headers = dict(_ARTIFACT_HEADERS)
+        if path.suffix == ".html":
+            headers["Content-Security-Policy"] = (
+                "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; "
+                "style-src 'unsafe-inline'; img-src data: blob:; font-src data:; "
+                "worker-src blob:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+            )
+        return FileResponse(path, headers=headers)
+    return FileResponse(path, filename=path.name, headers=_ARTIFACT_HEADERS)
 
 
 @router.post("/api/analysis")
@@ -90,8 +112,9 @@ async def api_export_report(request: Request, user=Depends(require_auth)):
         # 浏览器下载文件名（FileResponse 的 filename 参数会自动生成
         # RFC 5987 filename*=UTF-8''... 头，正确处理中文等非 ASCII 文件名；
         # 不手写 Content-Disposition 以免 latin-1 编码失败）
-        download_name = os.path.basename(fpath)
-        return FileResponse(fpath, filename=download_name)
+        download_title = re.sub(r"[^\w -]", "", title)[:64].strip() or "报告"
+        download_name = f"{download_title}.{fmt}"
+        return FileResponse(fpath, filename=download_name, headers=_ARTIFACT_HEADERS)
     except Exception as e:
         logger.error(f"Export error: {traceback.format_exc()}")
         return error_response(str(e), 500)

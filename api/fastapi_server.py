@@ -30,9 +30,7 @@ from api.auth import AUTH_COOKIE_NAME, set_auth_cookie, validate_token_cached
 from api.errors import register_exception_handlers
 from api.routes import analysis, chat, datasets, knowledge, pages, sessions, settings, tasks, users
 from utils.decision_log import set_decision_publisher
-from utils.path_tool import get_abs_path
 from utils.progress_emitter import emitter_bridge
-from utils.report_paths import REPORTS_DIR, WEB_REPORTS_PREFIX
 from utils.token_counter import set_metrics_publisher
 from utils.tracing import init_tracing
 
@@ -114,12 +112,6 @@ app.include_router(settings.router)
 _STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 if os.path.isdir(_STATIC_DIR):
     app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
-
-# ── 静态文件（报告和图表；web 前缀 /reports 与 utils/report_paths.py 锁步） ──
-_reports_dir = get_abs_path(REPORTS_DIR)
-if os.path.exists(_reports_dir):
-    app.mount(WEB_REPORTS_PREFIX, StaticFiles(directory=_reports_dir), name="reports")
-
 
 def start_server(host: str = "0.0.0.0", port: int = 8502):
     """启动 FastAPI 服务。"""

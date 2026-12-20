@@ -3,15 +3,11 @@
 utils/report_paths.py 是 FS↔web↔PNG 位置约定的单一属主：
 - fs_to_web_url      —— reports 树内任意文件（serialization/chat_stream 用）
 - chart_web_url      —— 仅 charts 子树，图表语义（report_agent 用）
-- web_url_to_fs      —— /reports/ 前缀 URL 回 FS（export_agent 用）
 - png_sibling_path   —— html→同名 png 兄弟推导（charts 生成侧 + export 消费侧共用）
 
 迁移前这些约定散在 serialization/report_agent/export_agent/charts 四处且口径
 已分叉；本测试钉住各自语义，防止再次漂移。
 """
-import os
-
-from utils.path_tool import get_abs_path
 from utils.report_paths import (
     CHARTS_DIR,
     REPORTS_DIR,
@@ -20,7 +16,6 @@ from utils.report_paths import (
     chart_web_url,
     fs_to_web_url,
     png_sibling_path,
-    web_url_to_fs,
 )
 
 
@@ -72,23 +67,6 @@ class TestChartWebUrl:
     def test_empty_and_none_are_none(self):
         assert chart_web_url("") is None
         assert chart_web_url(None) is None
-
-
-class TestWebUrlToFs:
-    """/reports/ 前缀 URL → FS 绝对路径（export_agent._resolve_chart_image 契约）。"""
-
-    def test_web_url_maps_under_repo_root(self):
-        assert web_url_to_fs("/reports/charts/a.png") == get_abs_path("reports/charts/a.png")
-
-    def test_non_web_ref_passthrough(self):
-        # FS 绝对路径 / 占位符文本原样返回——存在性检查留在调用方
-        assert web_url_to_fs(r"C:\elsewhere\a.png") == r"C:\elsewhere\a.png"
-        assert web_url_to_fs("[Error: boom]") == "[Error: boom]"
-
-    def test_roundtrip_with_fs_to_web_url(self):
-        fs = get_abs_path("reports/charts/roundtrip.html")
-        assert os.path.normcase(os.path.normpath(web_url_to_fs(fs_to_web_url(fs)))) == \
-            os.path.normcase(os.path.normpath(fs))
 
 
 class TestPngSiblingPath:

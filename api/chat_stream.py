@@ -2,22 +2,21 @@
 
 route（api/routes/chat.py）只负责请求解析/auth/deps 接缝/StreamingResponse 组装；
 本模块全权负责线协议：preamble token、进度事件路由、[THINKING] 切片、
-句子节奏、断连采样（心跳期必检 + 每 20 chunk 抽检）、图表 diff 下发与
+句子节奏、断连采样（心跳期必检 + 每 20 chunk 抽检）、请求内图表 下发与
 正文嵌入、持久化（end_turn）与取消路径三不做。
 SSE token 契约与 api/static/ JS 锁步；线程/心跳桥在 api/sse.py，本模块是其消费方。
-依赖（agent/memory_service/is_disconnected/charts_dir）全部显式参数注入，
+依赖（agent/memory_service/is_disconnected）全部显式参数注入，
 单元测试直接传桩，不经过 HTTP 层。
 """
 import asyncio
 import json
-import os
 from collections.abc import AsyncGenerator
 
 from api.sse import _split_sentences, _stream_with_heartbeat
 from utils import sse_protocol as sp
 from utils.logger_handler import logger
 from utils.progress_emitter import ProgressEmitter
-from utils.report_paths import fs_to_web_url
+from utils.report_paths import owned_artifact
 from utils.tracing import (
     attach_current_span,
     detach_current_span,
@@ -49,28 +48,6 @@ def thinking_token(chunk: str) -> str | None:
     return None
 
 
-def snapshot_charts(charts_dir: str) -> set[str]:
-    """流前快照：记录已存在的 .html 图表文件全路径。"""
-    existing: set[str] = set()
-    if os.path.isdir(charts_dir):
-        for f in os.listdir(charts_dir):
-            if f.endswith(".html"):
-                existing.add(os.path.join(charts_dir, f))
-    return existing
-
-
-def diff_new_charts(charts_dir: str, existing: set[str]) -> list[str]:
-    """流后扫描快照之外的新 .html 图表，返回 web URL 列表（按文件名排序）。"""
-    urls: list[str] = []
-    if os.path.isdir(charts_dir):
-        for f in sorted(os.listdir(charts_dir)):
-            if f.endswith(".html"):
-                fpath = os.path.join(charts_dir, f)
-                if fpath not in existing:
-                    urls.append(fs_to_web_url(fpath))
-    return urls
-
-
 async def stream_chat_sse(
         *,
         agent,
@@ -82,7 +59,6 @@ async def stream_chat_sse(
         new_session: bool,
         cancel,
         is_disconnected,
-        charts_dir: str,
         heartbeat_interval: float = 15,
 ) -> AsyncGenerator[str, None]:
     """把 agent.execute_stream 的同步块流翻译成 SSE 帧流。
@@ -98,7 +74,7 @@ async def stream_chat_sse(
     root_span.set_attribute("http.user_id", user_id)
     root_span.set_attribute("http.session_id", session_id)
     root_span.set_attribute("http.query_length", len(query))
-    existing_charts = snapshot_charts(charts_dir)
+    chart_urls: list[str] = []
     try:
         # 通知前端 session_id + trace_id（可在 Jaeger 中直接检索本次请求链路）
         yield sp.frame(sp.SESSION, session_id)
@@ -138,7 +114,13 @@ async def stream_chat_sse(
                 yield value
                 continue
             if kind == "progress":
-                yield progress_event_token(value)
+                if value.get("type") == "chart":
+                    url = value.get("url", "")
+                    if (url.endswith(".html") and owned_artifact(url, user_id)
+                            and url not in chart_urls):
+                        chart_urls.append(url)
+                else:
+                    yield progress_event_token(value)
                 continue
             # kind == "chunk"
             _chunk_polls += 1
@@ -175,8 +157,7 @@ async def stream_chat_sse(
             logger.info(f"Client disconnected; stream cancelled for session {session_id}")
             return
 
-        # ── 检测新生成的图表文件并发送给前端，URL 嵌入正文供历史会话恢复 ──
-        chart_urls = diff_new_charts(charts_dir, existing_charts)
+        # ── 下发当前请求生成的图表并发送给前端，URL 嵌入正文供历史会话恢复 ──
         for url in chart_urls:
             yield sp.frame(sp.CHART, url)
         if chart_urls:

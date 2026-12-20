@@ -28,20 +28,18 @@ def test_masked_hides_full_key(tmp_path):
     db.upsert("u1", {"llm_api_key": "fixture-key-0001",
                      "llm_model_name": "qwen-max"})
     masked = db.get_masked("u1")
-    assert masked["llm_api_key"].startswith("test-api-key-")
-    assert masked["llm_api_key"].endswith("4213")  # 末尾4位可见
-    assert "fixture-hidden" not in masked["llm_api_key"]  # 中间不可见
+    assert masked["llm_api_key"] == "fix****0001"
 
 def test_storage_is_encrypted(tmp_path):
     db = _fresh_db(tmp_path)
-    db.upsert("u1", {"llm_api_key": "fixture-key-0003",
+    db.upsert("u1", {"llm_api_key": "fixture-key-0002",
                      "llm_model_name": "qwen-max"})
     # 直接读 SQLite 文件，明文不应出现
     import sqlite3
     conn = sqlite3.connect(str(tmp_path / "user_settings.db"))
     row = conn.execute("SELECT llm_api_key_enc FROM user_settings WHERE user_id=?", ("u1",)).fetchone()
     conn.close()
-    assert "fixture-key-0003" not in row[0]
+    assert "fixture-key-0002" not in row[0]
 
 
 def test_enable_thinking_roundtrip_and_preserve(tmp_path):
