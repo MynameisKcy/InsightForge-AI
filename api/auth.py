@@ -1,4 +1,5 @@
 """统一鉴权：require_auth 依赖 + validate_token 进程内短缓存。"""
+import os
 import threading
 import time
 
@@ -100,6 +101,7 @@ def set_auth_cookie(response, token: str, remember: bool = True) -> None:
         value=token,
         max_age=AUTH_COOKIE_MAX_AGE if remember else None,
         httponly=True,
+        secure=os.getenv("INSIGHTFORGE_SECURE_COOKIES", "").lower() in {"1", "true", "yes", "on"},
         samesite="lax",
         path="/",
     )

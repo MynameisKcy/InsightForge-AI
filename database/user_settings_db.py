@@ -33,10 +33,11 @@ def _get_fernet():
         key = Fernet.generate_key().decode()
         env_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")
         try:
-            with open(env_path, "a", encoding="utf-8") as f:
-                f.write(f"INSIGHTFORGE_SETTINGS_KEY={key}\n")
+            fd = os.open(env_path, os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8") as f:
+                f.write(f"\nINSIGHTFORGE_SETTINGS_KEY={key}\n")
         except OSError as e:
-            logger.warning(f"写入 INSIGHTFORGE_SETTINGS_KEY 到 .env 失败: {e}")
+            raise RuntimeError("请配置持久化的用户设置加密密钥") from e
         os.environ["INSIGHTFORGE_SETTINGS_KEY"] = key
         logger.info("已生成并写入 INSIGHTFORGE_SETTINGS_KEY")
     return Fernet(key.encode() if isinstance(key, str) else key)

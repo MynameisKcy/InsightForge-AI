@@ -131,7 +131,7 @@ def test_stream_error_yields_error_token_no_done_no_memory():
     mem = _FakeMemory()
     out = _stream(_FakeAgent(["部分。"], exc=RuntimeError("boom")), mem)
 
-    assert "data: [ERROR] boom\n\n" in out
+    assert "data: [ERROR] 模型服务请求失败，请检查配置或稍后重试\n\n" in out
     assert not any("[DONE]" in line for line in out)
     assert mem.end_calls == []
 

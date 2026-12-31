@@ -68,8 +68,8 @@ def get_tracer():
 def record_exception(span: trace.Span, exc: Exception) -> None:
     """异常统一记录：status=ERROR + record_exception，Jaeger 中红色高亮。"""
     span.set_status(Status(StatusCode.ERROR))
-    span.set_attribute(ATTR_ERROR, str(exc)[:200])
-    span.record_exception(exc)
+    span.set_attribute(ATTR_ERROR, type(exc).__name__)
+    span.add_event("exception", {"exception.type": type(exc).__name__})
 
 
 def record_usage(span: trace.Span, usage: dict | None) -> None:
@@ -91,8 +91,10 @@ def traced(span_name: str, attrs: dict | None = None, *, mark_success: bool = Tr
 
     yield 出 Span 供块内补属性；异常统一 record_exception 后原样上抛。
     """
-    with get_tracer().start_as_current_span(span_name) as span:
+    with get_tracer().start_as_current_span(span_name, record_exception=False, set_status_on_exception=False) as span:
         for k, v in (attrs or {}).items():
+            if k.endswith((".user_id", ".session_id", ".args", ".query", ".reasoning", ".result_summary")):
+                continue
             span.set_attribute(k, v)
         start = time.perf_counter()
         try:

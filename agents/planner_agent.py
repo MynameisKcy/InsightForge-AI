@@ -277,8 +277,6 @@ class PlannerAgent(BaseAgent):
             from database.duckdb_manager import init_duckdb
             init_duckdb(csv_path=csv_path, user_id=user_id)
 
-        if dataset_name:
-            logger.info(f"Planner using dataset: {dataset_name} ({csv_path}) for user={user_id}")
         return ctx
 
     @staticmethod
@@ -321,8 +319,6 @@ class PlannerAgent(BaseAgent):
             title = plan_data.get("title", "数据分析报告")
             reasoning = plan_data.get("reasoning", "")
             plan_span.set_attribute("planner.step_count", len(plan))
-            plan_span.set_attribute("planner.title", title[:100])
-            plan_span.set_attribute("planner.reasoning", reasoning[:200])
 
         if not plan:
             # 如果 LLM 规划失败，使用默认计划
@@ -422,7 +418,6 @@ class PlannerAgent(BaseAgent):
                     # 成员 step 已被并发组处理,跳过(避免重复执行)
                     continue
 
-                logger.info(f"Executing step {step_num}: {agent_name} - {step.get('task', query)}")
                 self._emit_progress("step_start", {"step": step_num})
 
                 # 每步一个 planner.step span（观测）包住 _execute_step（阶段级容错）；
@@ -829,7 +824,6 @@ class PlannerAgent(BaseAgent):
         # emit 三个 step_start(同原串行语义,前端步骤清单先全部置 active)
         for s in all_steps:
             self._emit_progress("step_start", {"step": s["step"]})
-            logger.info(f"Executing step {s['step']} (concurrent): {s['agent']} - {s.get('task', query)}")
 
         # 父 span:planner.step.group_concurrent 标记本次为并发
         with traced("planner.step.group_concurrent",

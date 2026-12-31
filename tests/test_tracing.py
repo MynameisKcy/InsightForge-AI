@@ -51,7 +51,8 @@ def test_traced_exception_marks_error_and_reraises(exporter):
 
     s = _last(exporter)
     assert s.status.status_code == StatusCode.ERROR
-    assert "boom" in s.attributes[tracing.ATTR_ERROR]
+    assert s.attributes[tracing.ATTR_ERROR] == "RuntimeError"
+    assert all("boom" not in str(event.attributes) for event in s.events)
     assert any(e.name == "exception" for e in s.events)
 
 

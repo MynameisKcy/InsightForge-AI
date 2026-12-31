@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 
 from api import chat_stream, deps
-from api.auth import require_auth
+from api.admission import require_model_access
 from api.errors import error_response
 from utils.cancel_token import CancelToken
 
@@ -17,7 +17,7 @@ router = APIRouter()
 
 
 @router.post("/api/chat")
-async def api_chat(request: Request, user=Depends(require_auth)):
+async def api_chat(request: Request, user=Depends(require_model_access)):
     """统一智能客服：流式 SSE 响应（带会话管理、记忆管理、自动调度分析 Agent）。"""
     body = await request.json()
     query = body.get("query", "").strip()

@@ -1,9 +1,11 @@
 """用户账号路由：注册/登录/登出/当前用户信息/昵称/改密。"""
 import contextlib
+import os
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
+from api.admission import check_login_rate
 from api.auth import (
     AUTH_COOKIE_NAME,
     extract_token,
@@ -22,6 +24,9 @@ router = APIRouter()
 @router.post("/api/register")
 async def api_register(request: Request):
     """用户注册。注册成功后自动登录并返回 token。"""
+    if os.getenv("INSIGHTFORGE_ALLOW_REGISTRATION", "").lower() not in {"1", "true", "yes", "on"}:
+        return error_response("当前服务已关闭公开注册", 403)
+    check_login_rate(request)
     body = await request.json()
     account = body.get("account", "").strip()
     password = body.get("password", "")
@@ -46,7 +51,7 @@ async def api_register(request: Request):
                     "message": "注册成功，但自动登录失败，请手动登录",
                 })
         except Exception as e:
-            logger.error(f"Auto-login after registration failed: {e}")
+            logger.error("注册后登录失败 %s", type(e).__name__)
             return JSONResponse(content={
                 "success": True,
                 "message": "注册成功，请手动登录",
@@ -57,6 +62,7 @@ async def api_register(request: Request):
 @router.post("/api/login")
 async def api_login(request: Request):
     """用户登录。返回 token。"""
+    check_login_rate(request)
     body = await request.json()
     account = body.get("account", "").strip()
     password = body.get("password", "")

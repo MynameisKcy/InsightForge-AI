@@ -94,7 +94,6 @@ class SQLAgent(BaseAgent):
             sql = self._generate_sql(task, table_name, primary_table=primary_table)
             gen_span.set_attribute("sql.has_joins", "JOIN" in sql.upper())
             gen_span.set_attribute("sql.length", len(sql))
-            gen_span.set_attribute("sql.primary_table", primary_table)
         if not sql:
             return {"error": "Failed to generate SQL", "dataframe_json": "[]", "row_count": 0, "sql": ""}
 
@@ -107,7 +106,6 @@ class SQLAgent(BaseAgent):
             exec_span = tracer.start_span("sql.execute")
             _exec_ts = time.perf_counter()
             try:
-                exec_span.set_attribute("sql.query", current_sql[:500])
                 exec_span.set_attribute("sql.attempt", attempt)
                 df = self.db.query_df(current_sql)
                 exec_span.set_attribute("sql.rows_returned", len(df))
@@ -122,7 +120,7 @@ class SQLAgent(BaseAgent):
             except Exception as e:
                 last_error = e
                 record_exception(exec_span, e)
-                logger.error(f"SQL execution failed (attempt {attempt}): {e}")
+                logger.error("SQL 执行失败，第 %s 次尝试 (%s)", attempt, type(e).__name__)
                 if attempt >= max_retries:
                     break
                 # 把错误信息回灌 LLM 重新生成 SQL
@@ -132,7 +130,6 @@ class SQLAgent(BaseAgent):
                     # LLM 未产出新 SQL，放弃
                     break
                 current_sql = fixed_sql
-                logger.info(f"Retrying with LLM-regenerated SQL: {current_sql[:200]}")
             finally:
                 exec_span.set_attribute("duration_ms", round((time.perf_counter() - _exec_ts) * 1000, 1))
                 exec_span.end()

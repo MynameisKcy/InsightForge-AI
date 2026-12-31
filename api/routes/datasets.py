@@ -7,7 +7,6 @@ database/dataset_service.py（架构评审 R2 候选6）。
 datasources_db / init_duckdb 等保持函数级懒 import（重依赖晚加载，且是
 tests monkeypatch 的属主模块接缝，见 test_datasources_reload_reindex_api）。
 """
-import traceback
 
 from fastapi import APIRouter, Depends, File, Request, UploadFile
 from fastapi.responses import JSONResponse
@@ -71,5 +70,5 @@ async def reload_datasources(request: Request, user=Depends(require_auth)):
         result = db.register_external_databases()
         return JSONResponse({"success": True, **result})
     except Exception as e:
-        logger.error(f"Datasource reload failed: {traceback.format_exc()}")
-        return error_response(str(e), 500)
+        logger.error("请求处理失败 %s", type(e).__name__)
+        return error_response("请求处理失败，请稍后重试", 500)

@@ -30,6 +30,8 @@ async def get_settings(request: Request, user=Depends(require_auth)):
     data = usd.user_settings_db.get_masked(user_id)
     if data is None:
         return {"configured": False, "settings": None}
+    if data.get("local_db_conn"):
+        data["local_db_conn"] = "****"
     return {"configured": True, "settings": data}
 
 
@@ -56,6 +58,8 @@ async def save_settings(request: Request, user=Depends(require_auth)):
     try:
         existing = usd.user_settings_db.get(user_id) or {}
         # upsert 替换整行，合并已存配置以维持地址和凭据的绑定。
+        if "llm_base_url" in cleaned and not isinstance(cleaned["llm_base_url"], str):
+            return error_response("模型服务地址格式无效", 400)
         new_key = cleaned.get("llm_api_key")
         if isinstance(new_key, str) and "****" in new_key:
             cleaned.pop("llm_api_key")
@@ -63,6 +67,8 @@ async def save_settings(request: Request, user=Depends(require_auth)):
         if new_key is not None and not isinstance(new_key, str):
             return error_response("API Key 格式无效", 400)
 
+        if cleaned.get("local_db_conn") == "****":
+            cleaned.pop("local_db_conn")
         settings = {**existing, **cleaned}
         if "llm_base_url" in cleaned or "llm_api_key" in cleaned:
             old_endpoint = (existing.get("llm_base_url") or "").strip().rstrip("/")

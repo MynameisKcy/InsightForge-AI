@@ -29,7 +29,8 @@ def test_reload_failure_returns_500(client, auth, monkeypatch):
 
     assert r.status_code == 500
     assert r.json()["success"] is False
-    assert "yml 不可达" in r.json()["error"]
+    assert "yml 不可达" not in r.json()["error"]
+    assert r.json()["error"] == "请求处理失败，请稍后重试"
 
 
 def test_reload_requires_auth(client):
@@ -82,4 +83,5 @@ def test_reindex_failure_returns_500(client, auth, swap_srv_seam):
                     json={"confirm": True}, headers=auth["headers"])
 
     assert r.status_code == 500
-    assert "chroma busy" in r.json()["error"]
+    assert "chroma busy" not in r.json()["error"]
+    assert r.json()["error"] == "请求处理失败，请稍后重试"

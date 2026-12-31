@@ -16,12 +16,14 @@ if [ ! -f .env ]; then
     exit 1
 fi
 
-if ! grep -E "^DASHSCOPE_API_KEY=sk-" .env >/dev/null; then
-    echo "❌ .env 中 DASHSCOPE_API_KEY 未填写"
+echo "首次注册在受信环境临时设置 INSIGHTFORGE_ALLOW_REGISTRATION=true，建号后关闭注册。"
+echo "通过 /api/me 查看 user_id，填入 INSIGHTFORGE_MODEL_USER_IDS 后重启，以授权模型调用。"
+if ! grep -Eq "^INSIGHTFORGE_SETTINGS_KEY=.+" .env && [ -z "${INSIGHTFORGE_SETTINGS_KEY:-}" ]; then
+    echo "请先设置 INSIGHTFORGE_SETTINGS_KEY 并安全保管，已有部署需要沿用原有加密密钥。"
     exit 1
 fi
 
-# ── 构建并启动（app + jaeger）──
+# ── 构建并启动应用──
 if docker compose version >/dev/null 2>&1; then
     DC="docker compose"
 else
@@ -44,4 +46,3 @@ done
 echo "✅ 部署成功！"
 echo ""
 echo "📍 Demo:      http://localhost:8502"
-echo "📍 Jaeger:    http://localhost:16686"

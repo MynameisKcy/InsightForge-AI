@@ -259,6 +259,8 @@ def get_session(session_id: str, user_id: str = "anonymous") -> ConversationMemo
     池 miss 时构造空壳 ConversationMemory；首次读取（get_context / add_*）才懒回灌。
     """
     if session_id in _session_pool:
+        if _session_pool[session_id].user_id != user_id:
+            raise PermissionError("会话不存在或无权访问")
         _session_pool.move_to_end(session_id)  # 访问即提升为最近使用
         return _session_pool[session_id]
     mem = ConversationMemory(user_id=user_id, session_id=session_id)

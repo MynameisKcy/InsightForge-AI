@@ -54,6 +54,26 @@ def test_save_then_masked_get(tmp_path):
     assert body["settings"]["llm_model_name"] == "qwen-max"
 
 
+def test_endpoint_type_is_validated_before_saving(tmp_path):
+    _fresh_settings(tmp_path)
+    uid, headers = _make_authed_user("endpointtype")
+    response = TestClient(srv.app).post("/api/settings", json={"llm_base_url": []}, headers=headers)
+    assert response.status_code == 400
+    assert usd_mod.user_settings_db.get(uid) is None
+
+
+def test_database_connection_is_private_and_roundtrips(tmp_path):
+    _fresh_settings(tmp_path)
+    uid, headers = _make_authed_user("maskedconn")
+    client = TestClient(srv.app)
+    local = "sqlite:///unit-private-source.db"
+    assert client.post("/api/settings", json={"local_db_conn": local}, headers=headers).status_code == 200
+    response = client.get("/api/settings", headers=headers)
+    assert response.json()["settings"]["local_db_conn"] == "****"
+    assert client.post("/api/settings", json={"local_db_conn": "****"}, headers=headers).status_code == 200
+    assert usd_mod.user_settings_db.get(uid)["local_db_conn"] == local
+
+
 def test_anonymous_rejected(tmp_path):
     _fresh_settings(tmp_path)
     client = TestClient(srv.app)

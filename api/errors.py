@@ -40,8 +40,5 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def _unhandled_exception(request: Request, exc: Exception):
-        logger.error(
-            f"Unhandled exception on {request.method} {request.url.path}: "
-            f"{type(exc).__name__}: {exc}"
-        )
+        logger.error("请求处理异常 %s %s", request.method, type(exc).__name__)
         return error_response("Internal Server Error", 500)

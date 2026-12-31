@@ -10,6 +10,8 @@ def is_sensitive(path: str) -> bool:
         return False
     if name == ".env" or name.startswith(".env.") or name.endswith(".env"):
         return True
+    if name in {"settings.local.json", "credentials.json", "secrets.yml", "secrets.yaml"}:
+        return True
     if name.endswith((".pem", ".key", ".p12", ".pfx")):
         return True
     return name.endswith((".db", ".sqlite", ".sqlite3", ".db.bak")) or name.endswith(

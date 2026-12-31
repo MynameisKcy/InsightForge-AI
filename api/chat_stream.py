@@ -71,8 +71,6 @@ async def stream_chat_sse(
     # ── 请求级根 Span：SSE 流式期间保持打开，子 Span 经 copy_context 关联 ──
     root_span, _root_token = attach_current_span("http.request")
     root_span.set_attribute("http.route", "/api/chat")
-    root_span.set_attribute("http.user_id", user_id)
-    root_span.set_attribute("http.session_id", session_id)
     root_span.set_attribute("http.query_length", len(query))
     chart_urls: list[str] = []
     try:
@@ -154,7 +152,7 @@ async def stream_chat_sse(
         if cancelled:
             # 客户端已断连：响应无人接收，不发 [DONE]、不检测图表、
             # 不把残缺回复写入记忆（完整轮次以下一次成功请求为准）
-            logger.info(f"Client disconnected; stream cancelled for session {session_id}")
+            logger.info("客户端已断开，结束流式输出")
             return
 
         # ── 下发当前请求生成的图表并发送给前端，URL 嵌入正文供历史会话恢复 ──
@@ -173,8 +171,8 @@ async def stream_chat_sse(
         yield sp.frame(sp.DONE)
     except Exception as e:
         record_exception(root_span, e)
-        logger.error(f"Chat streaming error: {e}")
-        yield sp.frame(sp.ERROR, str(e))
+        logger.error("Chat streaming error: %s", type(e).__name__)
+        yield sp.frame(sp.ERROR, "模型服务请求失败，请检查配置或稍后重试")
     finally:
         detach_current_span(_root_token)
         root_span.end()

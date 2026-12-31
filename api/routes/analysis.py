@@ -1,12 +1,12 @@
 """数据分析与报告导出：/api/analysis（ADR-0001 已弃用）、/api/report/export。"""
 import os
 import re
-import traceback
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, JSONResponse
 
 from api import deps
+from api.admission import require_model_access
 from api.auth import require_auth
 from api.errors import error_response
 from api.serialization import _normalize_paths, _sanitize_result
@@ -39,7 +39,7 @@ def download_artifact(artifact: str, user=Depends(require_auth)):
 
 
 @router.post("/api/analysis")
-async def api_analysis(request: Request, user=Depends(require_auth)):
+async def api_analysis(request: Request, user=Depends(require_model_access)):
     """数据分析：同步返回 JSON（带记忆管理）。"""
     body = await request.json()
     query = body.get("query", "").strip()
@@ -56,7 +56,7 @@ async def api_analysis(request: Request, user=Depends(require_auth)):
 
     try:
         analyst = deps._get_planner_agent(user_id)
-        result = analyst.run({"query": query, "user_id": user_id})
+        result = analyst.run({"query": query, "user_id": user_id, "session_id": session_id})
 
         # 将分析结果摘要存入记忆
         report = result.get("report", {})
@@ -71,8 +71,8 @@ async def api_analysis(request: Request, user=Depends(require_auth)):
         result = _normalize_paths(result)
         return JSONResponse(content=result)
     except Exception as e:
-        logger.error(f"Analysis error: {traceback.format_exc()}")
-        return error_response(str(e), 500)
+        logger.error("请求处理失败 %s", type(e).__name__)
+        return error_response("请求处理失败，请稍后重试", 500)
 
 
 @router.post("/api/report/export")
@@ -116,5 +116,5 @@ async def api_export_report(request: Request, user=Depends(require_auth)):
         download_name = f"{download_title}.{fmt}"
         return FileResponse(fpath, filename=download_name, headers=_ARTIFACT_HEADERS)
     except Exception as e:
-        logger.error(f"Export error: {traceback.format_exc()}")
-        return error_response(str(e), 500)
+        logger.error("请求处理失败 %s", type(e).__name__)
+        return error_response("请求处理失败，请稍后重试", 500)
