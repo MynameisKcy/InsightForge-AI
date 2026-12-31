@@ -188,6 +188,11 @@ class MemoryService:
             self._recall.delete_session_memory(session_id, user_id)
         except Exception as e:
             logger.warning(f"delete session memory embedding failed: {e}")
+        try:
+            from memory.version_store import delete_session_versions
+            delete_session_versions(user_id, session_id)
+        except Exception as e:
+            logger.warning(f"delete session analysis versions failed: {e}")
 
     # ── 内部方法 ──
 

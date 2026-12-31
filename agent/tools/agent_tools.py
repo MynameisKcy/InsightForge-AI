@@ -115,6 +115,33 @@ def run_full_analysis(query: str) -> str:
             "user_id": uid,
             "session_id": sid,
         })
+        # 保存不可变分析版本，并通过进度通道回传版本引用（与自由文本分开展示）
+        version_id = ""
+        if result.get("success"):
+            try:
+                from memory.version_store import record_version_from_result
+                version = record_version_from_result(uid, sid, result)
+                version_id = version["id"]
+                result["version_id"] = version_id
+                try:
+                    from utils.progress_emitter import get_progress_emitter
+                    emitter = get_progress_emitter()
+                    summary = result.get("fact_summary") or {}
+                    if emitter is not None and summary.get("text"):
+                        emitter.emit("fact_summary", {
+                            "text": summary.get("text", ""),
+                            "facts": summary.get("facts", []),
+                            "verified": bool(result.get("fact_published"))
+                            and bool(summary.get("verified")),
+                            "version_id": version_id,
+                            "fallback": bool((result.get("report") or {}).get(
+                                "report_fallback", False)),
+                        })
+                except Exception:
+                    pass
+            except Exception as e:
+                from utils.logger_handler import logger
+                logger.warning(f"analysis version save failed: {e}")
         report = result.get("report", {})
         markdown = report.get("markdown", "")
         if markdown:

@@ -195,6 +195,12 @@ class DatasetService:
                 logger.warning(f"Failed to delete file {ds['file_path']}: {e}")
 
         self._meta().delete_dataset(name, owner_user_id=user_id)
+        # 清除关联的分析版本依据（历史界面显示依据不可用）
+        try:
+            from memory.version_store import invalidate_dataset
+            invalidate_dataset(user_id, name, ds.get("table_name", ""))
+        except Exception as e:
+            logger.warning(f"invalidate dataset versions failed: {e}")
 
     def schema(self, name: str, user_id: str) -> dict:
         """数据集 schema：DuckDB 实时探测（列/统计/样本），失败回退元数据缓存。"""

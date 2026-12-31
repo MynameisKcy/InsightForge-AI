@@ -559,6 +559,15 @@ def build_facts_and_checks(
                                   formula_id="yoy", input_ids=["fact_current", "fact_prior"],
                                   source_ref=yoy_ref))
 
+    # 独立复算确实执行且无确定性冲突时记录"通过"（跳过/无法验证不算通过）
+    if rec is not None and not any(
+            c.status == CONFLICT and c.scope in ("fact", "sql", "recompute", "revision")
+            for c in checks):
+        checks.append(CheckResult(
+            "recompute_pass", "recompute", PASS,
+            ["fact_current", "fact_prior"] if spec.comparison == "yoy" else ["fact_current"],
+            "独立复算与口径校验通过", "", attempt))
+
     blocking = [c for c in checks if c.status == CONFLICT and c.repair_target != "derived"]
     blocked = len(blocking) > 0
     published = (not blocked) if enforce else True
@@ -646,14 +655,18 @@ def check_report_facts(markdown: str, spec: AnalysisSpec, facts: list[Fact],
                     "report", attempt))
                 break
 
-    # 3) 缺少必答事实（报告未引用核验数值）
-    if fact_vals:
-        mentioned = any(any(_num_close(n["value"], fv, abs_tol=0.05) for fv in fact_vals)
-                        for n in nums)
-        if not mentioned:
-            checks.append(CheckResult(
-                "report_missing_facts", "report", CONFLICT, [f.id for f in facts],
-                "报告未引用任何核验事实数值", "report", attempt))
+    # 3) 缺少必答事实（报告被截断/改写导致任一核验数值缺失）
+    missing_ids = []
+    for fact in facts:
+        if fact.value is None:
+            continue
+        fv = float(fact.value)
+        if not any(_num_close(n["value"], fv, abs_tol=0.05) for n in nums):
+            missing_ids.append(fact.id)
+    if missing_ids:
+        checks.append(CheckResult(
+            "report_missing_facts", "report", CONFLICT, missing_ids,
+            f"报告缺少核验事实数值: {'、'.join(missing_ids)}", "report", attempt))
 
     # 4) 无证据的因果表述
     sentences = [s.strip() for s in re.split(r"[。！？\n]", markdown) if s.strip()]
@@ -697,6 +710,102 @@ def finalize_report(markdown: str, spec: AnalysisSpec, facts: list[Fact],
 
 def facts_to_models(facts: list) -> list[Fact]:
     return [f if isinstance(f, Fact) else Fact.from_dict(f) for f in facts]
+
+
+_AGG_WORDS = {"sum": "求和", "avg": "平均", "count": "计数", "max": "最大", "min": "最小"}
+
+
+def _compact_num(value: Decimal | None) -> str:
+    if value is None:
+        return "无数据"
+    d = value.normalize()
+    if d == d.to_integral_value():
+        return str(int(d))
+    return format(value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), "f")
+
+
+def render_fact_basis(spec_dict: dict | None, facts_input: list, fact_id: str) -> dict | None:
+    """生成「查看依据」展示文本：口径 · 聚合 · 两期数值 · 计算公式。"""
+    facts = facts_to_models(facts_input)
+    by_id = {f.id: f for f in facts}
+    fact = by_id.get(fact_id)
+    if fact is None:
+        return None
+    spec = AnalysisSpec.from_dict(spec_dict or {})
+    label = spec.metric_label or spec.metric or fact.metric
+    group = fact.group or {}
+    prefix = " · ".join(str(v) for v in group.values() if v is not None) if group else ""
+    if not prefix:
+        prefix = " ".join(str(f.get("value")) for f in spec.filters if f.get("value") is not None)
+    agg_word = _AGG_WORDS.get(spec.aggregation, spec.aggregation or "聚合")
+
+    def _with_unit(display_without_unit: str, unit: str) -> str:
+        if fact.unit and fact.unit != "%":
+            return f"{display_without_unit} {unit}"
+        return display_without_unit
+
+    if fact.formula_id in ("yoy", "delta") or spec.comparison == "yoy":
+        cur = by_id.get("fact_current")
+        prior = by_id.get("fact_prior")
+        yoy_fact = by_id.get("fact_yoy")
+        delta = by_id.get("fact_delta")
+        cur_val = _to_decimal(cur.value) if cur else None
+        prior_val = _to_decimal(prior.value) if prior else None
+        unit = (cur.unit if cur else fact.unit) or ""
+        year = spec.year or (int(str((cur.period or {}).get("start", ""))[:4])
+                             if cur and (cur.period or {}).get("start") else None)
+        parts = []
+        if prefix:
+            parts.append(prefix)
+        parts.append(f"{label}{agg_word if fact.formula_id not in ('yoy','delta') else _AGG_WORDS.get(spec.aggregation, '求和')}")
+        def _basis_num(v: Decimal | None) -> str:
+            if v is None:
+                return "无数据"
+            if v == v.to_integral_value() and unit not in ("元",):
+                return str(int(v))
+            if v == v.to_integral_value():
+                return str(int(v))
+            return _fmt_num(v, unit)
+
+        if cur is not None and cur_val is not None:
+            parts.append(f"{year} 年 {_basis_num(cur_val)}"
+                         f"{(' ' + unit) if unit and unit != '%' else ''}")
+        if prior is not None and prior_val is not None:
+            parts.append(f"{year - 1 if year else ''} 年 {_basis_num(prior_val)}"
+                         f"{(' ' + unit) if unit and unit != '%' else ''}")
+        if (yoy_fact is not None and _to_decimal(yoy_fact.value) is not None
+                and cur_val is not None and prior_val is not None and prior_val > 0):
+            c_txt = _fmt_num(cur_val, unit)
+            p_txt = _compact_num(prior_val)
+            yoy_disp = _fmt_num(_to_decimal(yoy_fact.value), "%", percent=True)
+            parts.append(f"({c_txt}−{p_txt})/{p_txt} = {yoy_disp}")
+        elif delta is not None and _to_decimal(delta.value) is not None:
+            parts.append("同期基数为负，默认展示金额差 "
+                         f"{_fmt_num(_to_decimal(delta.value), unit)}"
+                         f"{(' ' + unit) if unit and unit != '%' else ''}，请确认口径")
+        elif prior_val is None:
+            parts.append("缺少同期数据，无法计算同比")
+        elif prior_val == 0:
+            parts.append("同期为零，无法计算同比")
+        basis_text = " · ".join(parts) if parts else label
+    else:
+        val = _to_decimal(fact.value)
+        start = str((fact.period or {}).get("start", ""))
+        year = start[:4]
+        value_disp = _fmt_num(val, fact.unit)
+        if fact.unit and fact.unit != "%":
+            value_disp = f"{value_disp} {fact.unit}"
+        segments = [s for s in (prefix, f"{label}{agg_word}",
+                                f"{year} 年 {value_disp}" if year else value_disp) if s]
+        basis_text = " · ".join(segments)
+    inputs = [by_id[i].to_dict() for i in fact.input_ids if i in by_id]
+    return {
+        "fact_id": fact.id,
+        "basis_text": basis_text,
+        "formula": (fact.source_ref or {}).get("formula", ""),
+        "inputs": inputs,
+        "fact": fact.to_dict(),
+    }
 
 
 # ── 请求级接入辅助（DataResolver 表 / 语义列 / 数据版本）──

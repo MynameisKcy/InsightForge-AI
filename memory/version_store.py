@@ -1,0 +1,270 @@
+"""分析版本存储（不可变快照 + 本地单实例保留策略）。
+
+- 存储：data/versions/<owner>/<version_id>.json（owner 隔离，tmp + os.replace 原子写）；
+- 读取/删除：owner 联合校验，越权与不存在统一按不存在处理；
+- 保留：每会话最近 20 版、最长 30 天；删除会话同步清理；
+- 数据源删除：invalidate_dataset 清除关联依据（source_ref）并标记 basis_available=False，
+  历史界面显示依据不可用；
+- 兼容旧记录：缺少新字段（spec/facts/checks/view 等）仍可读取。
+"""
+import json
+import os
+import re
+import time
+from datetime import datetime, timedelta, timezone
+
+from utils.logger_handler import logger
+from utils.path_tool import get_abs_path
+
+_SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_versions_root: str | None = None  # 测试接缝
+
+MAX_VERSIONS_PER_SESSION = 20
+MAX_AGE_DAYS = 30
+
+
+def set_versions_root(path: str | None) -> None:
+    global _versions_root
+    _versions_root = path
+
+
+def versions_root() -> str:
+    if _versions_root is not None:
+        return _versions_root
+    root = get_abs_path("data/versions")
+    os.makedirs(root, exist_ok=True)
+    return root
+
+
+def new_version_id() -> str:
+    stamp = time.strftime("%Y%m%d%H%M%S")
+    micro = int(time.time() * 1_000_000) % 1_000_000
+    return f"ver_{stamp}_{micro:06d}"
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+
+def _owner_dir(owner: str) -> str:
+    if not _SAFE_NAME_RE.match(owner or ""):
+        raise ValueError(f"非法 owner: {owner!r}")
+    return os.path.join(versions_root(), owner)
+
+
+def _version_path(owner: str, version_id: str) -> str:
+    if not _SAFE_NAME_RE.match(version_id or ""):
+        raise ValueError(f"非法 version_id: {version_id!r}")
+    path = os.path.join(_owner_dir(owner), f"{version_id}.json")
+    real_root = os.path.realpath(versions_root())
+    if not os.path.realpath(path).startswith(real_root + os.sep):
+        raise ValueError(f"版本路径越界: {path!r}")
+    return path
+
+
+def _write(version: dict) -> None:
+    owner = version.get("user_id") or ""
+    path = _version_path(owner, version["id"])
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if _versions_root is None:
+        try:
+            from utils.permission_hooks import POINT_FILE_WRITE, trigger_hooks
+            reason = trigger_hooks(POINT_FILE_WRITE, path=path, purpose="version")
+            if reason:
+                raise ValueError(reason)
+        except ImportError:
+            pass
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(version, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
+
+
+def _read_file(path: str) -> dict | None:
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception as e:
+        logger.warning(f"version_store read failed: {e}")
+        return None
+
+
+def create_version(
+    *,
+    owner: str,
+    session_id: str = "",
+    task_id: str = "",
+    spec: dict | None = None,
+    facts: list[dict] | None = None,
+    checks: list[dict] | None = None,
+    view: dict | None = None,
+    parent_id: str = "",
+    created_at: str | None = None,
+) -> dict:
+    """保存一个不可变分析版本，并按保留策略清理会话历史版本。"""
+    ver_id = new_version_id()
+    # 同微秒碰撞保护
+    while os.path.exists(_version_path(owner, ver_id)):
+        time.sleep(0.001)
+        ver_id = new_version_id()
+    version = {
+        "id": ver_id,
+        "parent_id": parent_id or "",
+        "session_id": session_id or "",
+        "task_id": task_id or "",
+        "spec": spec or {},
+        "facts": facts or [],
+        "checks": checks or [],
+        "view": view or {},
+        "created_at": created_at or _now_iso(),
+        "user_id": owner,
+        "basis_available": True,
+    }
+    _write(version)
+    prune_session_versions(owner, session_id)
+    return version
+
+
+def get_version(owner: str, version_id: str) -> dict | None:
+    try:
+        path = _version_path(owner, version_id)
+    except ValueError:
+        return None
+    if not os.path.isfile(path):
+        return None
+    data = _read_file(path)
+    if not data:
+        return None
+    if data.get("user_id") != owner:
+        return None
+    # 兼容旧记录：补齐缺省字段，不因缺字段崩溃
+    data.setdefault("parent_id", "")
+    data.setdefault("session_id", "")
+    data.setdefault("task_id", "")
+    data.setdefault("spec", {})
+    data.setdefault("facts", [])
+    data.setdefault("checks", [])
+    data.setdefault("view", {})
+    data.setdefault("created_at", "")
+    data.setdefault("basis_available", True)
+    for fact in data.get("facts") or []:
+        if isinstance(fact, dict):
+            fact.setdefault("source_ref", {})
+            fact.setdefault("input_ids", [])
+            fact.setdefault("unit", "")
+    return data
+
+
+def list_versions(owner: str, session_id: str | None = None) -> list[dict]:
+    try:
+        directory = _owner_dir(owner)
+    except ValueError:
+        return []
+    if not os.path.isdir(directory):
+        return []
+    out = []
+    for name in os.listdir(directory):
+        if not name.endswith(".json"):
+            continue
+        data = _read_file(os.path.join(directory, name))
+        if not data or data.get("user_id") != owner:
+            continue
+        if session_id is not None and data.get("session_id") != session_id:
+            continue
+        data.setdefault("basis_available", True)
+        out.append(data)
+    out.sort(key=lambda v: (v.get("created_at", ""), v.get("id", "")), reverse=True)
+    return out
+
+
+def prune_session_versions(owner: str, session_id: str, *,
+                           keep: int = MAX_VERSIONS_PER_SESSION,
+                           max_age_days: int = MAX_AGE_DAYS) -> int:
+    """每会话保留最近 keep 版、最长 max_age_days 天；返回清理数量。"""
+    if not session_id:
+        return 0
+    versions = list_versions(owner, session_id)  # 新→旧
+    removed = 0
+    cutoff = datetime.now(timezone.utc) - timedelta(days=max_age_days)
+    for idx, v in enumerate(versions):
+        stale_by_count = idx >= keep
+        stale_by_age = False
+        try:
+            created = datetime.fromisoformat(v.get("created_at", ""))
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=timezone.utc)
+            stale_by_age = created < cutoff
+        except Exception:
+            stale_by_age = False
+        if stale_by_count or stale_by_age:
+            try:
+                os.remove(_version_path(owner, v["id"]))
+                removed += 1
+            except OSError:
+                pass
+    return removed
+
+
+def delete_session_versions(owner: str, session_id: str) -> int:
+    """删除会话时同步清理其分析版本。"""
+    versions = list_versions(owner, session_id)
+    removed = 0
+    for v in versions:
+        try:
+            os.remove(_version_path(owner, v["id"]))
+            removed += 1
+        except OSError:
+            pass
+    return removed
+
+
+def invalidate_dataset(owner: str, dataset_id: str = "", table: str = "") -> int:
+    """数据源删除后清除关联依据与缓存（保留版本记录，标记依据不可用）。"""
+    targets = {t for t in (dataset_id, table) if t}
+    if not targets:
+        return 0
+    changed = 0
+    for v in list_versions(owner):
+        spec = v.get("spec") or {}
+        refs = [f.get("source_ref") or {} for f in v.get("facts") or [] if isinstance(f, dict)]
+        hit = (spec.get("dataset_id") in targets or spec.get("table") in targets
+               or any(r.get("dataset_id") in targets or r.get("table") in targets for r in refs))
+        if not hit:
+            continue
+        v["basis_available"] = False
+        for fact in v.get("facts") or []:
+            if isinstance(fact, dict):
+                # 清除关联依据细节（列/筛选/查询摘要），只留事实本身供历史展示
+                fact["source_ref"] = {"basis_available": False}
+        v.pop("_basis_cache", None)
+        try:
+            _write(v)
+            changed += 1
+        except Exception as e:
+            logger.warning(f"invalidate_dataset write failed ({v.get('id')}): {e}")
+    return changed
+
+
+def record_version_from_result(owner: str, session_id: str, result: dict, *,
+                               parent_id: str = "") -> dict:
+    """从 PlannerAgent.run 结果创建版本（失败/无核验事实时按规则裁剪）。"""
+    published = bool(result.get("fact_published"))
+    facts = list(result.get("facts") or []) if published else []
+    spec = result.get("analysis_spec") or {}
+    checks = list(result.get("checks") or [])
+    report = result.get("report") or {}
+    view = {
+        "title": result.get("title", ""),
+        "verified": bool((result.get("fact_summary") or {}).get("verified")),
+        "report_fallback": bool(report.get("report_fallback", False)),
+    }
+    return create_version(
+        owner=owner,
+        session_id=session_id,
+        task_id=result.get("task_id") or "",
+        spec=spec,
+        facts=facts,
+        checks=checks,
+        view=view,
+        parent_id=parent_id,
+    )

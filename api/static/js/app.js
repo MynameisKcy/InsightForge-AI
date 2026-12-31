@@ -534,6 +534,98 @@ async function streamChat(text, bubble) {
   function streamCharts()        { return streamPart('stream-charts'); }
   function streamExportBar()     { return streamPart('stream-export-bar'); }
 
+  function renderFactSummary(bubble, data) {
+    if (!data || !data.text) return;
+    var box = bubble.querySelector('.fact-summary');
+    if (!box) {
+      box = document.createElement('div');
+      box.className = 'fact-summary';
+      var content = bubble.querySelector('.stream-content');
+      if (content) bubble.insertBefore(box, content); else bubble.appendChild(box);
+    }
+    var verified = !!data.verified;
+    var card = document.createElement('div');
+    card.className = 'fact-summary-card ' + (verified ? 'verified' : 'unverified');
+    var badge = document.createElement('span');
+    badge.className = 'fact-summary-badge';
+    badge.textContent = data.clarification ? '待澄清' : (verified ? '已核验' : '未核验');
+    var text = document.createElement('div');
+    text.className = 'fact-summary-text';
+    text.textContent = data.text;
+    card.appendChild(badge);
+    card.appendChild(text);
+    if (verified && data.version_id && data.facts && data.facts.length) {
+      var actions = document.createElement('div');
+      actions.className = 'fact-summary-actions';
+      data.facts.forEach(function(f) {
+        if (!f || !f.fact_id) return;
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'fact-basis-btn';
+        btn.dataset.factId = f.fact_id;
+        btn.textContent = '查看依据 · ' + (f.metric || f.fact_id);
+        btn.addEventListener('click', function() {
+          showFactBasis(box, data.version_id, f.fact_id);
+        });
+        actions.appendChild(btn);
+      });
+      card.appendChild(actions);
+    }
+    var oldPanel = box.querySelector('.fact-basis-panel');
+    box.innerHTML = '';
+    box.appendChild(card);
+    if (oldPanel) box.appendChild(oldPanel);
+  }
+
+  function showFactBasis(box, versionId, factId) {
+    var panel = box.querySelector('.fact-basis-panel');
+    if (!panel) {
+      panel = document.createElement('div');
+      panel.className = 'fact-basis-panel';
+      box.appendChild(panel);
+    }
+    if (panel.dataset.loadedFor === versionId + ':' + factId && panel.style.display !== 'none') {
+      panel.style.display = 'none';
+      return;
+    }
+    panel.style.display = 'block';
+    panel.textContent = '正在加载依据...';
+    fetch('/api/analysis/versions/' + encodeURIComponent(versionId) +
+          '/facts/' + encodeURIComponent(factId), {
+      headers: { 'Authorization': 'Bearer ' + authToken }
+    }).then(function(res) {
+      if (res.status === 404) {
+        panel.textContent = '依据不可用（数据源可能已删除或无权访问）';
+        return null;
+      }
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.json();
+    }).then(function(d) {
+      if (!d) return;
+      panel.dataset.loadedFor = versionId + ':' + factId;
+      panel.innerHTML = '';
+      var basis = document.createElement('div');
+      basis.className = 'fact-basis-text';
+      basis.textContent = d.basis_text || '';
+      var meta = document.createElement('div');
+      meta.className = 'fact-basis-meta';
+      var checks = d.checks || [];
+      var checkStatus = '未知';
+      if (checks.length) {
+        var bad = checks.filter(function(c) { return c.status === 'conflict'; }).length;
+        var unk = checks.filter(function(c) { return c.status === 'unverifiable'; }).length;
+        checkStatus = bad ? ('存在冲突 ' + bad) : (unk ? ('无法验证 ' + unk) : '通过');
+      }
+      meta.textContent = '数据版本: ' + (d.data_version || '未知') +
+        ' · 校验状态: ' + checkStatus +
+        ' · 查询时间: ' + (d.query_time || '');
+      panel.appendChild(basis);
+      panel.appendChild(meta);
+    }).catch(function(err) {
+      panel.textContent = '依据加载失败: ' + (err && err.message ? err.message : '未知错误');
+    });
+  }
+
   function processLine(line) {
     if (!line.startsWith('data: ')) return false;
     const data = line.slice(6);
@@ -561,6 +653,11 @@ async function streamChat(text, bubble) {
       // 并同步状态行(commit 1 修复:独立容器避免被 markdown 重写销毁)
       var stepData;
       try { stepData = JSON.parse(frame.payload.trim()); } catch (e) { return false; }
+      if (stepData.type === 'fact_summary') {
+        renderFactSummary(bubble, stepData);
+        scrollToBottom();
+        return false;
+      }
       if (statusEl) statusEl.style.display = 'flex';
       var prog = bubble.querySelector('.step-progress');
       if (stepData.type === 'plan') {

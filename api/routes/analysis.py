@@ -10,6 +10,11 @@ from api.admission import require_model_access
 from api.auth import require_auth
 from api.errors import error_response
 from api.serialization import _normalize_paths, _sanitize_result
+from memory.version_store import (
+    get_version,
+    invalidate_dataset,
+    record_version_from_result,
+)
 from utils.logger_handler import logger
 from utils.report_paths import WEB_REPORTS_PREFIX, is_chart_artifact, owned_artifact
 
@@ -40,7 +45,7 @@ def download_artifact(artifact: str, user=Depends(require_auth)):
 
 @router.post("/api/analysis")
 async def api_analysis(request: Request, user=Depends(require_model_access)):
-    """数据分析：同步返回 JSON（带记忆管理）。"""
+    """数据分析：同步返回 JSON（带记忆管理 + 可选版本引用）。"""
     body = await request.json()
     query = body.get("query", "").strip()
     if not query:
@@ -48,6 +53,16 @@ async def api_analysis(request: Request, user=Depends(require_model_access)):
 
     user_id = user["user_id"]
     session_id = body.get("session_id", "").strip()
+    base_version_id = (body.get("version_id") or "").strip()
+    if base_version_id:
+        base_version = get_version(user_id, base_version_id)
+        # 越权与不存在统一 404；若指定会话则必须与版本会话一致
+        if base_version is None:
+            return error_response("分析版本不存在", 404)
+        if session_id and session_id != base_version.get("session_id"):
+            return error_response("分析版本不存在", 404)
+        if not session_id:
+            session_id = base_version.get("session_id", "")
     # ── 会话管理 + Session Memory（括号入口收口于 deps.begin_memory_turn）──
     turn, err = deps.begin_memory_turn(user_id, session_id, query)
     if turn is None:
@@ -56,7 +71,23 @@ async def api_analysis(request: Request, user=Depends(require_model_access)):
 
     try:
         analyst = deps._get_planner_agent(user_id)
-        result = analyst.run({"query": query, "user_id": user_id, "session_id": session_id})
+        result = analyst.run({"query": query, "user_id": user_id, "session_id": session_id,
+                              "base_version_id": base_version_id})
+
+        # 检查最终输出后再发布版本（失败任务沿用原错误与恢复流程，不发布版本）
+        if result.get("success"):
+            try:
+                version = record_version_from_result(
+                    user_id, session_id, result, parent_id=base_version_id)
+                result["version_id"] = version["id"]
+                result["version"] = {
+                    "id": version["id"],
+                    "parent_id": version["parent_id"],
+                    "created_at": version["created_at"],
+                    "basis_available": True,
+                }
+            except Exception as e:
+                logger.warning("分析版本保存失败: %s", type(e).__name__)
 
         # 将分析结果摘要存入记忆
         report = result.get("report", {})
@@ -73,6 +104,75 @@ async def api_analysis(request: Request, user=Depends(require_model_access)):
     except Exception as e:
         logger.error("请求处理失败 %s", type(e).__name__)
         return error_response("请求处理失败，请稍后重试", 500)
+
+
+@router.get("/api/analysis/versions/{version_id}/facts/{fact_id}")
+def api_fact_basis(version_id: str, fact_id: str, request: Request,
+                   user=Depends(require_auth)):
+    """查看依据：按当前用户/会话/版本/数据集权限联合读取；越权与不存在统一 404。"""
+    user_id = user["user_id"]
+    version = get_version(user_id, version_id)
+    if version is None:
+        return error_response("依据不存在", 404)
+    if not version.get("basis_available", True):
+        return error_response("依据不存在", 404)
+    session_id = request.query_params.get("session_id", "")
+    if session_id and session_id != version.get("session_id"):
+        return error_response("依据不存在", 404)
+    facts = version.get("facts") or []
+    fact = next((f for f in facts if isinstance(f, dict) and f.get("id") == fact_id), None)
+    if fact is None:
+        return error_response("依据不存在", 404)
+    source_ref = fact.get("source_ref") or {}
+    if source_ref.get("basis_available") is False:
+        return error_response("依据不存在", 404)
+
+    spec = version.get("spec") or {}
+    table = (source_ref.get("table") or spec.get("table")
+             or source_ref.get("dataset_id") or spec.get("dataset_id") or "")
+    dataset_id = source_ref.get("dataset_id") or spec.get("dataset_id") or table
+    ds = None
+    try:
+        from database.datasources_db import datasources_db
+        for cand in (dataset_id, table):
+            if cand:
+                ds = datasources_db.get_dataset(cand, owner_user_id=user_id)
+                if ds is not None:
+                    break
+    except Exception:
+        ds = None
+    # 数据源已删除或越权：清除关联依据并统一 404（静态内置 transactions 无需元数据）
+    static_builtin = (table in ("", "transactions")
+                      and dataset_id in ("", "transactions"))
+    if ds is None and not static_builtin:
+        try:
+            invalidate_dataset(user_id, dataset_id, table)
+        except Exception:
+            pass
+        return error_response("依据不存在", 404)
+
+    from agents.analysis_facts import render_fact_basis
+    basis = render_fact_basis(spec, facts, fact_id)
+    if basis is None:
+        return error_response("依据不存在", 404)
+    return JSONResponse(content={
+        "success": True,
+        "version_id": version["id"],
+        "fact_id": fact_id,
+        "basis_text": basis["basis_text"],
+        "formula": basis["formula"],
+        "fact": basis["fact"],
+        "inputs": basis["inputs"],
+        "spec": spec,
+        "checks": version.get("checks") or [],
+        "data_version": source_ref.get("revision") or spec.get("revision") or "",
+        "query_time": version.get("created_at") or "",
+        "dataset": {
+            "name": (ds or {}).get("name") or table,
+            "display_name": (ds or {}).get("display_name") or table,
+            "revision": (ds or {}).get("revision") or source_ref.get("revision") or "",
+        },
+    })
 
 
 @router.post("/api/report/export")
