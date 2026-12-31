@@ -98,7 +98,7 @@ def _create_base_version(owner="u_c", session="sess_c"):
         db.close()
 
 
-def test_parse_natural_changes_and_whitelist():
+def test_parse_natural_changes_and_whitelist(env_changes):
     base = _create_base_version()
     ch, clar = parse_natural_change("改成按季度看", base)
     assert clar == ""
