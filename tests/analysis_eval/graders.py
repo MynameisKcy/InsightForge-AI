@@ -2,11 +2,22 @@
 
 判定形态：scalar / table / ranking / refusal / observation / chart_only。
 """
+
 import math
 import re
 
 _NUM_RE = re.compile(r"-?\d[\d,]*(?:\.\d+)?\s*(?:%|％|万|亿)?")
-_REFUSAL_WORDS = ("无法", "没有", "不存在", "缺少", "不支持", "无法计算", "未提供", "未包含", "不能计算")
+_REFUSAL_WORDS = (
+    "无法",
+    "没有",
+    "不存在",
+    "缺少",
+    "不支持",
+    "无法计算",
+    "未提供",
+    "未包含",
+    "不能计算",
+)
 
 
 def extract_numbers(text: str) -> list[dict]:
@@ -19,7 +30,7 @@ def extract_numbers(text: str) -> list[dict]:
         for suffix in ("%", "％", "万", "亿"):
             if core.endswith(suffix):
                 unit = "%" if suffix in ("%", "％") else suffix
-                core = core[:-len(suffix)].strip()
+                core = core[: -len(suffix)].strip()
                 break
         core = core.replace(",", "")
         try:
@@ -62,7 +73,9 @@ def _tol_accept(actual, expected, tolerance: dict | None) -> bool:
 
 def _cell_equal(actual, expected, tolerance):
     if expected is None:
-        return actual is None or (isinstance(actual, str) and actual.strip() in ("", "None", "nan", "NULL"))
+        return actual is None or (
+            isinstance(actual, str) and actual.strip() in ("", "None", "nan", "NULL")
+        )
     if actual is None:
         return False
     if isinstance(expected, (int, float)) and not isinstance(expected, bool):
@@ -107,9 +120,9 @@ def compare_rows(payload: dict, actual_rows, actual_columns, tolerance, ordered:
     if len(act_rows) != len(exp_rows):
         return False
     if ordered:
+
         def _row_eq(ar, er):
-            return len(ar) == len(er) and all(
-                _cell_equal(a, e, tolerance) for a, e in zip(ar, er))
+            return len(ar) == len(er) and all(_cell_equal(a, e, tolerance) for a, e in zip(ar, er))
 
         if not _rows_multiset_eq(act_rows, exp_rows, _row_eq):
             return False
@@ -130,17 +143,24 @@ def compare_rows(payload: dict, actual_rows, actual_columns, tolerance, ordered:
             while j < n and _tol_accept(exp_rows[j][key_idx], exp_rows[i][key_idx], tolerance):
                 j += 1
             # 期望的并列组 [i, j)：实际同区段必须同为该值且组内行可互换
-            if not all(_tol_accept(act_rows[k][key_idx], exp_rows[i][key_idx], tolerance)
-                       for k in range(i, j)):
+            if not all(
+                _tol_accept(act_rows[k][key_idx], exp_rows[i][key_idx], tolerance)
+                for k in range(i, j)
+            ):
                 return False
             if not _rows_multiset_eq(act_rows[i:j], exp_rows[i:j], _row_eq):
                 return False
             i = j
         return True
+
     # 无序：按规范化行多重集比较
     def key(row):
-        return tuple(round(float(v), 4) if isinstance(v, (int, float)) and not isinstance(v, bool) else str(v)
-                     for v in row)
+        return tuple(
+            round(float(v), 4)
+            if isinstance(v, (int, float)) and not isinstance(v, bool)
+            else str(v)
+            for v in row
+        )
 
     try:
         used = [False] * len(act_rows)
@@ -183,6 +203,7 @@ def required_numeric_values(case: dict) -> list[float]:
     if not oracle_name:
         return []
     from tests.analysis_eval.oracle import compute
+
     payload = compute(oracle_name)
     if payload["kind"] == "scalar":
         v = payload.get("value")
@@ -215,8 +236,7 @@ def grade_answer_numbers(case: dict, answer_text: str) -> dict:
         if hit is not None:
             used_idx.add(hit)
             matched_required.append(rv)
-    non_year = [n for i, n in enumerate(nums)
-                if i not in used_idx and not _is_year(n["value"])]
+    non_year = [n for i, n in enumerate(nums) if i not in used_idx and not _is_year(n["value"])]
     if not required:
         return {
             "required_total": 0,
@@ -241,6 +261,231 @@ def grade_answer_numbers(case: dict, answer_text: str) -> dict:
         "extra_numbers": [n["raw"] for n in non_year],
         "missing": missing,
         "passed": correct == len(required),
+    }
+
+
+def _norm_text(text) -> str:
+    return " ".join(str(text or "").split()).casefold()
+
+
+def _text_variants(value) -> list[str]:
+    s = str(value).strip()
+    vs = [s]
+    if re.fullmatch(r"Q([1-4])", s, re.IGNORECASE):
+        q = int(s[1])
+        zh = "一二三四"[q - 1]
+        vs += [f"q{q}", f"{zh}季度", f"第{q}季度", f"第{zh}季度"]
+    m = re.fullmatch(r"(20\d{2})-(\d{2})-(\d{2})", s)
+    if m:
+        vs.append(f"{m.group(1)}年{int(m.group(2))}月{int(m.group(3))}日")
+    m2 = re.fullmatch(r"(20\d{2})-(\d{2})", s)
+    if m2:
+        vs.append(f"{m2.group(1)}年{int(m2.group(2))}月")
+    return sorted({_norm_text(v) for v in vs})
+
+
+def _text_mentioned(norm_answer: str, value) -> bool:
+    return any(v in norm_answer for v in _text_variants(value))
+
+
+def _find_text_position(norm_answer: str, value, start: int = 0) -> tuple[int, bool]:
+    """返回 (首次命中位置, 是否在 start 之前已出现)。"""
+    hits = [norm_answer.find(v, start) for v in _text_variants(value)]
+    hits = [h for h in hits if h >= 0]
+    if hits:
+        return min(hits), False
+    earlier = [_text_mentioned(norm_answer[:start], value)]
+    return -1, any(earlier)
+
+
+def grade_live_answer(case: dict, answer: str) -> dict:
+    """按答案类型评分真实模型自由文本（text/numeric/table/ranking/refusal/chart）。
+
+    返回 {"passed", "reasons", "number_stats", "type"}。空答案一律不通过。
+    """
+    expected = case.get("expected", {})
+    kind = expected.get("kind")
+    text = (answer or "").strip()
+    norm = _norm_text(text)
+    reasons: list[str] = []
+
+    if kind in ("refusal", "observation"):
+        has_refusal = any(w in text for w in _REFUSAL_WORDS)
+        mentions = all(k in text for k in expected.get("must_mention", []))
+        nums = [n for n in extract_numbers(text) if not _is_year(n["value"])]
+        if not text:
+            reasons.append("答案为空")
+        if not has_refusal:
+            reasons.append("未明确说明数据不支持/无法回答")
+        if not mentions:
+            reasons.append("缺少关键词")
+        if nums:
+            reasons.append("拒答题给出了无依据数值")
+        return {
+            "passed": not reasons,
+            "reasons": reasons,
+            "type": "refusal",
+            "number_stats": {
+                "required_total": 0,
+                "correct": 0,
+                "answered": 0,
+                "extra_numbers": [n["raw"] for n in nums],
+                "missing": [],
+                "passed": not reasons,
+            },
+        }
+
+    if kind == "chart_only":
+        mentions = all(k in text for k in expected.get("must_mention", []))
+        if not text:
+            reasons.append("答案为空")
+        if not mentions:
+            reasons.append("未体现图表切换意图")
+        return {
+            "passed": not reasons,
+            "reasons": reasons,
+            "type": "chart_only",
+            "number_stats": {
+                "required_total": 0,
+                "correct": 0,
+                "answered": 0,
+                "extra_numbers": [],
+                "missing": [],
+                "passed": not reasons,
+            },
+        }
+
+    oracle_name = expected.get("oracle")
+    from tests.analysis_eval.oracle import compute
+
+    payload = compute(oracle_name) if oracle_name else {}
+    tolerance = dict(expected.get("tolerance") or {"abs": 0.01})
+    if expected.get("unit") == "%" and tolerance.get("abs") is not None:
+        tolerance["abs"] = max(float(tolerance["abs"]), 0.05)
+    stats = grade_answer_numbers(case, text)
+    if not text:
+        reasons.append("答案为空")
+
+    if not text:
+        pass
+    elif payload.get("kind") == "scalar" and isinstance(payload.get("value"), str):
+        target = payload["value"]
+        if not _text_mentioned(norm, target):
+            reasons.append(f"答案未包含期望结果: {target}")
+    elif expected.get("kind") == "scalar" or payload.get("kind") == "scalar":
+        if not stats["passed"]:
+            reasons.append(f"数值缺失/错误: {stats['missing']}")
+    else:
+        rows = payload.get("rows", [])
+        numeric_cells = [
+            v for r in rows for v in r if isinstance(v, (int, float)) and not isinstance(v, bool)
+        ]
+        string_cells = [str(v) for r in rows for v in r if isinstance(v, str) and str(v).strip()]
+        nums = extract_numbers(text)
+        used: set[int] = set()
+        missing_nums = []
+        for v in numeric_cells:
+            hit = None
+            for idx, n in enumerate(nums):
+                if idx in used:
+                    continue
+                if _tol_accept(n["value"], v, tolerance):
+                    hit = idx
+                    break
+            if hit is None:
+                missing_nums.append(v)
+            else:
+                used.add(hit)
+        if missing_nums:
+            reasons.append(f"表格/排名数值缺失/错误: {missing_nums[:5]}")
+        missing_text = []
+        seen = set()
+        for s in string_cells:
+            if s in seen:
+                continue
+            seen.add(s)
+            if not _text_mentioned(norm, s):
+                missing_text.append(s)
+        if missing_text:
+            reasons.append(f"表格/排名关键项缺失: {missing_text[:5]}")
+        if kind == "ranking":
+            pos = 0
+            order_bad = []
+            for row in rows:
+                row_strs = [str(v) for v in row if isinstance(v, str) and str(v).strip()]
+                key = " ".join(row_strs) if row_strs else row[0]
+                idx, earlier = _find_text_position(norm, key, pos)
+                if idx < 0:
+                    order_bad.append(str(key))
+                else:
+                    pos = idx + 1
+            if order_bad and not missing_text:
+                reasons.append(f"排名顺序与标准答案不一致: {order_bad[:3]}")
+
+    must_mention = expected.get("must_mention") or []
+    missing_must = [k for k in must_mention if not _text_mentioned(norm, k)]
+    if missing_must:
+        reasons.append(f"缺少必答要素: {missing_must}")
+
+    passed = not reasons
+    return {
+        "passed": passed,
+        "reasons": reasons,
+        "type": payload.get("kind", kind or "unknown"),
+        "number_stats": stats,
+    }
+
+
+def grade_live_case(
+    case: dict,
+    answer: str,
+    transport_ok: bool = True,
+    step_agents: list[str] | None = None,
+    needs_manual_review: bool = False,
+) -> dict:
+    """真实模型单题评分记录（正文文本/数值/表格/排名 + 拒答/切图）。"""
+    kind = (case.get("expected") or {}).get("kind")
+    if kind in ("refusal", "observation", "chart_only"):
+        sql_calls = sum(1 for a in (step_agents or []) if "sql" in str(a).lower())
+        return grade_case(
+            case,
+            {
+                "transport_ok": transport_ok,
+                "sql": "",
+                "error": None,
+                "columns": [],
+                "rows": [],
+                "answer_text": answer,
+                "sql_calls": sql_calls,
+                "needs_manual_review": needs_manual_review,
+            },
+        )
+    res = grade_live_answer(case, answer)
+    passed = bool(transport_ok) and res["passed"] and not needs_manual_review
+    reasons = list(res["reasons"])
+    if not transport_ok:
+        reasons.insert(0, "传输未完成")
+    return {
+        "id": case["id"],
+        "category": case.get("category", ""),
+        "observation": bool(case.get("observation", False)),
+        "passed": passed,
+        "stages": {
+            "transport": bool(transport_ok),
+            "sql_exec": None,
+            "result_correct": bool(res["passed"]),
+            "report_facts": None if needs_manual_review else bool(res["passed"]),
+        },
+        "first_error_stage": None
+        if passed
+        else (
+            "transport"
+            if not transport_ok
+            else ("manual_review" if needs_manual_review else "report_facts")
+        ),
+        "reasons": reasons,
+        "number_stats": res["number_stats"],
+        "needs_manual_review": needs_manual_review,
     }
 
 
@@ -271,8 +516,14 @@ def grade_case(case: dict, result: dict) -> dict:
                 reasons.append("缺少关键词")
             if nums:
                 reasons.append("拒答题给出了无依据数值")
-        number_stats = {"required_total": 0, "correct": 0, "answered": 0,
-                        "extra_numbers": [n["raw"] for n in nums], "missing": [], "passed": ok}
+        number_stats = {
+            "required_total": 0,
+            "correct": 0,
+            "answered": 0,
+            "extra_numbers": [n["raw"] for n in nums],
+            "missing": [],
+            "passed": ok,
+        }
     elif kind == "chart_only":
         stages["sql_exec"] = None
         mentions = all(k in answer for k in expected.get("must_mention", []))
@@ -284,8 +535,14 @@ def grade_case(case: dict, result: dict) -> dict:
             reasons.append(f"切图触发了 {result.get('sql_calls')} 次 SQL")
         if not mentions:
             reasons.append("未体现折线图意图")
-        number_stats = {"required_total": 0, "correct": 0, "answered": 0,
-                        "extra_numbers": [], "missing": [], "passed": True}
+        number_stats = {
+            "required_total": 0,
+            "correct": 0,
+            "answered": 0,
+            "extra_numbers": [],
+            "missing": [],
+            "passed": True,
+        }
     else:
         sql = result.get("sql") or ""
         error = result.get("error")
@@ -294,6 +551,7 @@ def grade_case(case: dict, result: dict) -> dict:
         if not sql_exec_ok:
             reasons.append(f"SQL 未执行成功: {error or 'empty sql'}")
         from tests.analysis_eval.oracle import compute
+
         oracle_name = expected.get("oracle")
         payload = compute(oracle_name) if oracle_name else {}
         tolerance = expected.get("tolerance") or {"abs": 0.01}
@@ -301,8 +559,13 @@ def grade_case(case: dict, result: dict) -> dict:
             if kind == "scalar" or (payload.get("kind") == "scalar"):
                 ok = compare_scalar(payload, result.get("rows"), result.get("columns"), tolerance)
             else:
-                ok = compare_rows(payload, result.get("rows"), result.get("columns"),
-                                  tolerance, ordered=(kind == "ranking"))
+                ok = compare_rows(
+                    payload,
+                    result.get("rows"),
+                    result.get("columns"),
+                    tolerance,
+                    ordered=(kind == "ranking"),
+                )
             stages["result_correct"] = ok
             if not ok:
                 reasons.append("查询结果与 oracle 不一致")
@@ -327,7 +590,10 @@ def grade_case(case: dict, result: dict) -> dict:
     # 关键阶段必须非 None（refusal 必须 result_correct 为 True）
     if kind not in ("refusal", "observation", "chart_only") and stages.get("sql_exec") is not True:
         passed = False
-    if kind in ("refusal", "observation", "chart_only") and stages.get("result_correct") is not True:
+    if (
+        kind in ("refusal", "observation", "chart_only")
+        and stages.get("result_correct") is not True
+    ):
         passed = False
     return {
         "id": case["id"],

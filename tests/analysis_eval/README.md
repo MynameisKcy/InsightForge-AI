@@ -25,8 +25,11 @@
 
 ```bash
 python -m pytest tests/analysis_eval -q                      # 离线（CI 默认）
-python -m pytest tests/analysis_eval/test_live_accuracy.py -m analysis_eval -v -s
-python scripts/quality_eval.py --max-cases 5                # 直接跑真实模型冒烟
+# 真实模型需使用预先授权的评测账号（其 user_id 在服务端 INSIGHTFORGE_MODEL_USER_IDS 白名单内）
+EVAL_ACCOUNT=eval_user EVAL_PASSWORD=... \
+  python -m pytest tests/analysis_eval/test_live_accuracy.py -m analysis_eval -v -s
+EVAL_ACCOUNT=eval_user EVAL_PASSWORD=... python scripts/quality_eval.py --max-cases 5
+# 也可传 --account/--password（未提供账号时兼容注册临时用户）
 ```
 
 ## 口径

@@ -14,11 +14,13 @@
     python scripts/benchmark.py                     # 默认 http://localhost:8502，5 轮
     python scripts/benchmark.py --base-url http://localhost:8502 --iterations 3
 """
+
 import argparse
 import csv
 import hashlib
 import io
 import json
+import os
 import random
 import statistics
 import sys
@@ -45,24 +47,47 @@ QUERIES = [
 ]
 
 
-def ensure_auth(base_url: str, password: str) -> str:
-    """注册（或登录）bench 用户并返回 Bearer token。"""
-    account = f"bench_{uuid.uuid4().hex[:8]}"
-    resp = requests.post(f"{base_url}/api/register",
-                         json={"account": account, "password": password}, timeout=30)
-    body = resp.json()
+def ensure_auth(base_url: str, password: str | None = None, account: str | None = None) -> str:
+    """获取 Bearer token。
+
+    优先使用预先授权的评测账号登录（account + password），保留服务端模型权限控制；
+    未提供账号时向后兼容注册临时用户（需服务端开启注册）。
+    """
+    account = (account or "").strip()
+    if account:
+        if not password:
+            raise SystemExit("使用预授权评测账号需要提供密码（--password 或 EVAL_PASSWORD）")
+        resp = requests.post(
+            f"{base_url}/api/login", json={"account": account, "password": password}, timeout=30
+        )
+        body = resp.json() if resp.content else {}
+        if resp.ok and body.get("success") and body.get("token"):
+            return body["token"]
+        raise SystemExit(f"登录失败: {resp.status_code} {body}")
+    if not password:
+        password = f"bench_{uuid.uuid4().hex[:12]}"
+    new_account = f"bench_{uuid.uuid4().hex[:8]}"
+    resp = requests.post(
+        f"{base_url}/api/register", json={"account": new_account, "password": password}, timeout=30
+    )
+    body = resp.json() if resp.content else {}
     if body.get("success") and body.get("token"):
         return body["token"]
-    raise SystemExit(f"注册失败: {resp.status_code} {body}")
+    raise SystemExit(
+        f"注册失败: {resp.status_code} {body}；请使用预授权评测账号（--account/--password 或 "
+        "EVAL_ACCOUNT/EVAL_PASSWORD）"
+    )
 
 
-def upload_dataset(base_url: str, token: str, filename: str, content: bytes,
-                   timeout: float = 120) -> dict:
+def upload_dataset(
+    base_url: str, token: str, filename: str, content: bytes, timeout: float = 120
+) -> dict:
     """上传 CSV 并核对返回的数据版本（内容 SHA-256），防止沿用非预期数据。"""
     headers = {"Authorization": f"Bearer {token}"}
     files = {"file": (filename, content, "text/csv")}
-    resp = requests.post(f"{base_url}/api/datasets/upload", headers=headers,
-                         files=files, timeout=timeout)
+    resp = requests.post(
+        f"{base_url}/api/datasets/upload", headers=headers, files=files, timeout=timeout
+    )
     body = resp.json() if resp.ok else {}
     if not resp.ok or body.get("error"):
         raise SystemExit(f"数据集上传失败: {resp.status_code} {body}")
@@ -83,7 +108,11 @@ def ensure_dataset(base_url: str, token: str) -> str:
     if isinstance(datasets, dict):
         datasets = datasets.get("datasets", [])
     if datasets:
-        name = datasets[0].get("display_name") or datasets[0].get("name") or datasets[0].get("table_name")
+        name = (
+            datasets[0].get("display_name")
+            or datasets[0].get("name")
+            or datasets[0].get("table_name")
+        )
         print(f"  使用已有数据集: {name}")
         return name
 
@@ -96,8 +125,15 @@ def ensure_dataset(base_url: str, token: str) -> str:
     today = date.today()  # noqa: DTZ011  （基准脚本用本地日期生成样例数据）
     for i in range(200):
         d = today - timedelta(days=random.randint(0, 180))
-        writer.writerow([d.isoformat(), random.choice(regions), random.choice(products),
-                         round(random.uniform(2000, 50000), 2), random.randint(1, 20)])
+        writer.writerow(
+            [
+                d.isoformat(),
+                random.choice(regions),
+                random.choice(products),
+                round(random.uniform(2000, 50000), 2),
+                random.randint(1, 20),
+            ]
+        )
     content = buf.getvalue().encode("utf-8")
     body = upload_dataset(base_url, token, "bench_sales.csv", content)
     name = body.get("display_name") or body.get("name") or "bench_sales"
@@ -122,7 +158,7 @@ def consume_sse_lines(lines, started: float, clock=time.perf_counter) -> dict:
         line = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw
         if not line.startswith(DATA_PREFIX):
             continue
-        data = line[len(DATA_PREFIX):]
+        data = line[len(DATA_PREFIX) :]
         tok, payload = parse_frame(data)
         if tok == METRICS:
             try:
@@ -164,8 +200,15 @@ def _failed_outcome(started: float, clock, error: str, *, http_status=None) -> d
     }
 
 
-def run_one(base_url: str, token: str, query: str, *, session_id: str = "",
-            timeout: float = 600, clock=time.perf_counter) -> dict:
+def run_one(
+    base_url: str,
+    token: str,
+    query: str,
+    *,
+    session_id: str = "",
+    timeout: float = 600,
+    clock=time.perf_counter,
+) -> dict:
     """跑一次对话（默认每次新会话），返回结构化传输结果。
 
     session_id 传空串让服务端新建会话：传自造 ID 会命中 IDOR 防护直接 404
@@ -174,25 +217,32 @@ def run_one(base_url: str, token: str, query: str, *, session_id: str = "",
     headers = {"Authorization": f"Bearer {token}"}
     start = clock()
     try:
-        resp = requests.post(f"{base_url}/api/chat", headers=headers, stream=True,
-                             timeout=timeout,
-                             json={"query": query, "session_id": session_id})
+        resp = requests.post(
+            f"{base_url}/api/chat",
+            headers=headers,
+            stream=True,
+            timeout=timeout,
+            json={"query": query, "session_id": session_id},
+        )
     except requests.Timeout:
         return _failed_outcome(start, clock, f"timeout after {timeout}s")
     except requests.RequestException as e:
         return _failed_outcome(start, clock, f"request failed: {type(e).__name__}")
     if resp.status_code != 200:
         body = getattr(resp, "text", "") or ""
-        return _failed_outcome(start, clock, f"HTTP {resp.status_code}: {body[:80]}",
-                               http_status=resp.status_code)
+        return _failed_outcome(
+            start, clock, f"HTTP {resp.status_code}: {body[:80]}", http_status=resp.status_code
+        )
     try:
         return consume_sse_lines(resp.iter_lines(), start, clock=clock)
     except requests.Timeout:
-        return _failed_outcome(start, clock, f"timeout after {timeout}s",
-                               http_status=resp.status_code)
+        return _failed_outcome(
+            start, clock, f"timeout after {timeout}s", http_status=resp.status_code
+        )
     except requests.RequestException as e:
-        return _failed_outcome(start, clock, f"stream interrupted: {type(e).__name__}",
-                               http_status=resp.status_code)
+        return _failed_outcome(
+            start, clock, f"stream interrupted: {type(e).__name__}", http_status=resp.status_code
+        )
 
 
 def percentile(sorted_latencies: list[float], p: float) -> float:
@@ -210,8 +260,9 @@ def _pct(sorted_values: list[float], p: float):
     return round(percentile(sorted_values, p), 2)
 
 
-def summarize_outcomes(outcomes: list[dict], *, base_url: str = "",
-                       iterations: int = 0, queries: int = 0) -> dict:
+def summarize_outcomes(
+    outcomes: list[dict], *, base_url: str = "", iterations: int = 0, queries: int = 0
+) -> dict:
     """聚合传输结果（纯函数）。
 
     - 无样本时各分位数为 None（空值），不返回 0 误导；
@@ -224,8 +275,7 @@ def summarize_outcomes(outcomes: list[dict], *, base_url: str = "",
     success_lat = sorted(float(o.get("completion_s", 0.0)) for o in successes)
     failure_lat = sorted(float(o.get("completion_s", 0.0)) for o in failures)
     first_contents = sorted(
-        float(o["first_content_s"]) for o in successes
-        if o.get("first_content_s") is not None
+        float(o["first_content_s"]) for o in successes if o.get("first_content_s") is not None
     )
     known_metrics = [o["metrics"] for o in successes if isinstance(o.get("metrics"), dict)]
     metrics_unknown = sum(1 for o in outcomes if not isinstance(o.get("metrics"), dict))
@@ -267,15 +317,32 @@ def main():
     parser = argparse.ArgumentParser(description="InsightForge AI 性能基准")
     parser.add_argument("--base-url", default="http://localhost:8502")
     parser.add_argument("--iterations", type=int, default=5, help="每类查询的重复次数")
-    parser.add_argument("--max-queries", type=int, default=len(QUERIES),
-                        help="只跑前 N 类查询（默认全跑；CI 冒烟用 1 省配额）")
-    parser.add_argument("--password", default=f"bench_{uuid.uuid4().hex[:12]}")
+    parser.add_argument(
+        "--max-queries",
+        type=int,
+        default=len(QUERIES),
+        help="只跑前 N 类查询（默认全跑；CI 冒烟用 1 省配额）",
+    )
+    parser.add_argument(
+        "--account",
+        default=os.getenv("EVAL_ACCOUNT") or os.getenv("BENCH_ACCOUNT", ""),
+        help="预先授权的评测账号（默认取 EVAL_ACCOUNT / BENCH_ACCOUNT）",
+    )
+    parser.add_argument(
+        "--password",
+        default=os.getenv("EVAL_PASSWORD") or os.getenv("BENCH_PASSWORD", ""),
+        help="评测账号密码（默认取 EVAL_PASSWORD / BENCH_PASSWORD；未提供账号时生成临时密码）",
+    )
     args = parser.parse_args()
 
     queries = QUERIES[: max(1, min(args.max_queries, len(QUERIES)))]
-    print(f"🚀 性能基准 (base_url={args.base_url}, iterations={args.iterations}, "
-          f"queries={len(queries)})")
-    token = ensure_auth(args.base_url, args.password)
+    print(
+        f"🚀 性能基准 (base_url={args.base_url}, iterations={args.iterations}, "
+        f"queries={len(queries)})"
+    )
+    account = args.account.strip()
+    password = args.password or ("" if account else f"bench_{uuid.uuid4().hex[:12]}")
+    token = ensure_auth(args.base_url, password, account=account or None)
     print("  bench 用户就绪")
     ensure_dataset(args.base_url, token)
 
@@ -290,19 +357,24 @@ def main():
             status = f"{latency:.2f}s" if outcome["ok"] else f"FAIL ({outcome['error'][:40]})"
             print(f"  [{seq:2d}] {query[:18]:<20} {status}")
 
-    result = summarize_outcomes(outcomes, base_url=args.base_url,
-                                iterations=args.iterations, queries=len(queries))
+    result = summarize_outcomes(
+        outcomes, base_url=args.base_url, iterations=args.iterations, queries=len(queries)
+    )
 
     print("\n📊 性能结果:")
     print(f"  样本数: {result['samples']}（失败 {result['failures']}）")
     print(f"  P50: {result['p50_s']}s   P95: {result['p95_s']}s   P99: {result['p99_s']}s")
     print(f"  平均: {result['mean_s']}s")
-    print(f"  首个有效内容 P50/P95: {result['first_content_p50_s']}s / "
-          f"{result['first_content_p95_s']}s")
+    print(
+        f"  首个有效内容 P50/P95: {result['first_content_p50_s']}s / "
+        f"{result['first_content_p95_s']}s"
+    )
     if result["failures"]:
         print(f"  失败耗时 P50/P95: {result['failure_p50_s']}s / {result['failure_p95_s']}s")
-    print(f"  Token: 输入 {result['token_input']} / 输出 {result['token_output']}，"
-          f"估算成本 ¥{result['cost_cny']}（缺指标 {result['metrics_unknown']}）")
+    print(
+        f"  Token: 输入 {result['token_input']} / 输出 {result['token_output']}，"
+        f"估算成本 ¥{result['cost_cny']}（缺指标 {result['metrics_unknown']}）"
+    )
 
     out_file = Path(__file__).resolve().parent.parent / "agent" / "logs" / "benchmark_results.json"
     out_file.parent.mkdir(parents=True, exist_ok=True)
