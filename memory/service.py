@@ -61,9 +61,7 @@ class MemoryService:
 
         # 注入按用户的 summarizer 工厂，使 short_term 和 recall 模块的懒加载
         # ConversationSummarizer 用正确用户的 llm_callable，不再自行导入 BaseAgent。
-        set_summarizer_factory(
-            lambda uid: ConversationSummarizer(llm_factory(uid))
-        )
+        set_summarizer_factory(lambda uid: ConversationSummarizer(llm_factory(uid)))
 
     # ── 公开接口 ──
 
@@ -137,6 +135,7 @@ class MemoryService:
         if not assistant_response.strip():
             return
 
+        self.assert_owner(session_id, user_id)
         memory = get_session(session_id, user_id)
         memory.add_assistant_message(assistant_response.strip())
 
@@ -165,12 +164,12 @@ class MemoryService:
 
     def get_session(self, user_id: str, session_id: str) -> list[dict]:
         """返回指定会话的完整对话历史；不存在或不属于该用户则 raise PermissionError。"""
-        self._assert_owner(session_id, user_id)
+        self.assert_owner(session_id, user_id)
         return self._ltm.get_session_conversation(session_id)
 
     def rename_session(self, user_id: str, session_id: str, title: str) -> None:
         """重命名会话标题；不存在或不属于该用户则 raise PermissionError。"""
-        self._assert_owner(session_id, user_id)
+        self.assert_owner(session_id, user_id)
         self._ltm.update_session_title(session_id, title)
 
     def delete_session(self, user_id: str, session_id: str) -> None:
@@ -180,17 +179,23 @@ class MemoryService:
         LTM 删除会话 → short_term 释放池内 Session Memory → recall 清理跨会话 embedding。
         recall 失败仅记日志，不回滚（与现状一致）。
         """
-        self._assert_owner(session_id, user_id)
+        self.assert_owner(session_id, user_id)
         self._ltm.delete_session(session_id)
         clear_session(session_id)  # 释放池内 Session Memory 缓存（ADR-0003）
         try:
             self._recall.delete_session_memory(session_id, user_id)
         except Exception as e:
             logger.warning(f"delete session memory embedding failed: {e}")
+        try:
+            from memory.version_store import delete_session_data
+
+            delete_session_data(user_id, session_id)
+        except Exception as e:
+            logger.warning(f"delete session analysis data failed: {e}")
 
     # ── 内部方法 ──
 
-    def _assert_owner(self, session_id: str, user_id: str) -> None:
+    def assert_owner(self, session_id: str, user_id: str) -> None:
         """IDOR 归属校验的唯一归处：会话不存在或不属于该用户一律拒绝。
 
         与 begin_turn 一致，raise PermissionError；调用方据此返回 404

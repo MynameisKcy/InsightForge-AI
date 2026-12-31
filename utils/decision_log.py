@@ -59,7 +59,13 @@ def log_decision(decision: AgentDecision) -> None:
         # 文件名用本地日期（time.strftime 取本地时区），内容时间戳用 UTC ISO8601
         log_file = log_dir / f"{time.strftime('%Y-%m-%d')}_{_safe(decision.user_id or get_user_id())}.jsonl"
         with _write_lock, open(log_file, "a", encoding="utf-8") as f:
-            f.write(decision.to_json() + "\n")
+            metadata = {
+                "timestamp": decision.timestamp,
+                "source": decision.source,
+                "tool_selected": decision.tool_selected,
+                "execution_time_ms": decision.execution_time_ms,
+            }
+            f.write(json.dumps(metadata, ensure_ascii=False) + "\n")
 
 
 def make_decision(**kwargs) -> AgentDecision:

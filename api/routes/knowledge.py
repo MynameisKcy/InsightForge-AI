@@ -1,11 +1,11 @@
 """知识库管理路由（方案C-5）：/api/knowledge/* + 统一文件列表 /api/files。"""
 import os
-import traceback
 
 from fastapi import APIRouter, Depends, File, Request, UploadFile
 from fastapi.responses import JSONResponse
 
 from api import deps
+from api.admission import require_model_access
 from api.auth import require_auth
 from api.errors import error_response
 from utils.logger_handler import logger
@@ -77,7 +77,7 @@ async def list_all_files(request: Request, user=Depends(require_auth)):
         chroma_sources = vs.chroma_sources(user_id)
         chroma_basenames = {os.path.basename(s) for s in chroma_sources}
     except Exception as e:
-        logger.warning(f"加载向量库 md5 失败: {e}")
+        logger.warning("加载向量库 md5 失败: %s", type(e).__name__)
         chroma_sources = set()
         chroma_basenames = set()
     if os.path.isdir(data_dir):
@@ -107,12 +107,12 @@ async def list_all_files(request: Request, user=Depends(require_auth)):
                 "table_name": d.get("table_name"),
             })
     except Exception as e:
-        logger.warning(f"列数据集失败: {e}")
+        logger.warning("列数据集失败: %s", type(e).__name__)
     return JSONResponse({"files": files, "count": len(files)})
 
 
 @router.post("/api/knowledge/upload")
-async def kb_upload(request: Request, files: list[UploadFile] = File(...), user=Depends(require_auth)):
+async def kb_upload(request: Request, files: list[UploadFile] = File(...), user=Depends(require_model_access)):
     """上传文件到 data/ 并增量入库。"""
     user_id = user["user_id"]
     data_dir = _kb_data_dir(user_id)
@@ -155,7 +155,7 @@ async def kb_upload(request: Request, files: list[UploadFile] = File(...), user=
                 "advisory": advisory,
             })
         except Exception as e:
-            logger.error(f"知识库上传入库失败 {fname}: {traceback.format_exc()}")
+            logger.error("请求处理失败 %s", type(e).__name__)
             results.append({"filename": fname, "success": False, "error": str(e)})
     return JSONResponse({"results": results})
 
@@ -177,12 +177,12 @@ async def kb_delete_file(request: Request, filename: str, user=Depends(require_a
         os.remove(fpath)
         return JSONResponse({"success": True, "removed_chunks": removed})
     except Exception as e:
-        logger.error(f"知识库删除失败 {filename}: {traceback.format_exc()}")
-        return error_response(str(e), 500)
+        logger.error("请求处理失败 %s", type(e).__name__)
+        return error_response("请求处理失败，请稍后重试", 500)
 
 
 @router.post("/api/knowledge/reindex")
-async def kb_reindex(request: Request, user=Depends(require_auth)):
+async def kb_reindex(request: Request, user=Depends(require_model_access)):
     """清空向量库并全量重建索引（二次确认通过 confirm=true 才执行）。"""
     user_id = user["user_id"]
     body = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
@@ -193,8 +193,8 @@ async def kb_reindex(request: Request, user=Depends(require_auth)):
         result = vs.reindex_all(user_id)
         return JSONResponse({"success": True, **result})
     except Exception as e:
-        logger.error(f"知识库重建失败: {traceback.format_exc()}")
-        return error_response(str(e), 500)
+        logger.error("请求处理失败 %s", type(e).__name__)
+        return error_response("请求处理失败，请稍后重试", 500)
 
 
 @router.get("/api/knowledge/stats")
@@ -204,5 +204,5 @@ async def kb_stats(request: Request, user=Depends(require_auth)):
     try:
         vs = deps._get_vector_store()
         return JSONResponse(vs.get_stats(user_id))
-    except Exception as e:
-        return error_response(str(e), 500)
+    except Exception:
+        return error_response("请求处理失败，请稍后重试", 500)

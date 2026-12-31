@@ -185,7 +185,7 @@ class DuckDBManager:
         reason = trigger_hooks(POINT_SQL_EXECUTE, sql=sql, user_id=self.user_id)
         if reason:
             raise SecurityError(reason)
-        logger.debug(f"Executing SQL: {sql[:200]}...")
+        logger.debug("执行 SQL，长度 %d", len(sql))
         if self._query_timeout and self._query_timeout > 0:
             # DuckDB 无 SQL 级查询超时设置；Timer 线程超时 interrupt 执行中的
             # 查询，conn.execute 抛 InterruptException，转可读错误供 _fix_sql 回灌

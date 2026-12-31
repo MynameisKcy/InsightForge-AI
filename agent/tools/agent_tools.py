@@ -115,6 +115,33 @@ def run_full_analysis(query: str) -> str:
             "user_id": uid,
             "session_id": sid,
         })
+        # 保存不可变分析版本，并通过进度通道回传版本引用（与自由文本分开展示）
+        version_id = ""
+        if result.get("success"):
+            try:
+                from memory.version_store import record_version_from_result
+                version = record_version_from_result(uid, sid, result)
+                version_id = version["id"]
+                result["version_id"] = version_id
+                try:
+                    from utils.progress_emitter import get_progress_emitter
+                    emitter = get_progress_emitter()
+                    summary = result.get("fact_summary") or {}
+                    if emitter is not None and summary.get("text"):
+                        emitter.emit("fact_summary", {
+                            "text": summary.get("text", ""),
+                            "facts": summary.get("facts", []),
+                            "verified": bool(result.get("fact_published"))
+                            and bool(summary.get("verified")),
+                            "version_id": version_id,
+                            "fallback": bool((result.get("report") or {}).get(
+                                "report_fallback", False)),
+                        })
+                except Exception:
+                    pass
+            except Exception as e:
+                from utils.logger_handler import logger
+                logger.warning(f"analysis version save failed: {e}")
         report = result.get("report", {})
         markdown = report.get("markdown", "")
         if markdown:
@@ -223,30 +250,66 @@ def quick_data_insight(query: str) -> str:
                 from database.duckdb_manager import init_duckdb
                 init_duckdb(csv_path=csv_path, user_id=uid)
 
+        # 与完整分析共用同一事实构造器：可验证口径（首期计数/求和/同比）走核验摘要
+        spec = None
+        clarification = ""
+        try:
+            from agents.analysis_facts import build_spec_for_query
+            spec, clarification = build_spec_for_query(query, uid, primary_table)
+        except Exception:
+            spec = None
+        if clarification:
+            return f"（待澄清）{clarification}"
+        analysis_spec = spec.to_dict() if spec is not None else None
+
         sql_result = sql.run({"task": query, "user_id": uid,
-                              "primary_table": primary_table})
+                              "primary_table": primary_table,
+                              "analysis_spec": analysis_spec})
         if sql_result.get("error"):
             return f"数据查询失败: {sql_result['error']}"
+
+        if spec is not None and sql_result.get("sql"):
+            try:
+                from agents.analysis_facts import (
+                    build_facts_and_checks,
+                    fact_blocking_enabled,
+                    lookup_dataset_revision,
+                )
+                from database.duckdb_manager import init_duckdb
+                db = init_duckdb(user_id=uid)
+                table = primary_table or getattr(db, "table_name", "") or spec.table
+                verdict = build_facts_and_checks(
+                    spec, sql=sql_result.get("sql", ""), sql_result=sql_result,
+                    db=db, table=table,
+                    current_revision=lookup_dataset_revision(uid, table) or None,
+                    attempt=int(sql_result.get("semantic_repairs", 0) or 0),
+                    enforce=fact_blocking_enabled(),
+                )
+                if (verdict.get("published") and not verdict.get("blocked")
+                        and (verdict.get("summary") or {}).get("text")):
+                    return f"{verdict['summary']['text']}\n\n（已核验）"
+            except Exception:
+                pass
 
         df_json = sql_result.get("dataframe_json", "[]")
         row_count = sql_result.get("row_count", 0)
 
         if row_count == 0:
-            return "查询未返回任何数据，请确认问题是否合理。"
+            return "（未核验）查询未返回任何数据，请确认问题是否合理。"
 
         if row_count > 1:
             trend = AnalysisAgent(TrendAnalysisAdapter(), user_id=uid)
             trend_result = trend.run({"dataframe_json": df_json})
             insight = trend_result.get("insight", trend_result.get("trend_summary", ""))
             if insight:
-                return f"分析结论（共 {row_count} 条数据）:\n{insight}"
+                return f"（未核验）分析结论（共 {row_count} 条数据）:\n{insight}"
 
         # 如果只有少量行，直接返回数据摘要
         from io import StringIO
 
         import pandas as pd
         df = pd.read_json(StringIO(df_json), orient="records")
-        return f"查询结果（共 {row_count} 条）:\n{df.head(10).to_string(index=False)}"
+        return f"（未核验）查询结果（共 {row_count} 条）:\n{df.head(10).to_string(index=False)}"
     except Exception as e:
         return f"快速分析失败: {str(e)}"
 

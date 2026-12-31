@@ -6,15 +6,16 @@
 - resume 走同步 JSON（同 /api/analysis 模式），不新增 SSE 帧，规避前端协议锁步。
 - 结果序列化复用 api.serialization（NaN/Timestamp 清洗 + 图表路径转 Web URL）。
 """
-import traceback
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from api import deps
+from api.admission import require_model_access
 from api.auth import require_auth
 from api.errors import error_response
 from api.serialization import _normalize_paths, _sanitize_result
+from memory import task_store
 from utils.logger_handler import logger
 
 router = APIRouter()
@@ -39,19 +40,16 @@ def _summary(rec) -> dict:
 @router.get("/api/tasks")
 async def list_tasks(request: Request, limit: int = 20, user=Depends(require_auth)):
     """当前用户的任务列表（created_at 降序）。"""
-    from memory.task_store import list_tasks
 
     limit = max(1, min(int(limit), 100))
-    recs = list_tasks(user["user_id"], limit=limit)
+    recs = task_store.list_tasks(user["user_id"], limit=limit)
     return JSONResponse(content={"tasks": [_summary(r) for r in recs]})
 
 
 @router.get("/api/tasks/{task_id}")
 async def get_task(task_id: str, user=Depends(require_auth)):
     """单任务详情（含 plan / completed_steps / stage_results 摘要）。"""
-    from memory.task_store import get_task as load_task
-
-    rec = load_task(user["user_id"], task_id)
+    rec = task_store.get_task(user["user_id"], task_id)
     if rec is None:
         return error_response("任务不存在或无权访问", 404)
     data = _sanitize_result(rec.to_dict())
@@ -59,27 +57,41 @@ async def get_task(task_id: str, user=Depends(require_auth)):
 
 
 @router.post("/api/tasks/{task_id}/resume")
-async def resume_task(request: Request, task_id: str, user=Depends(require_auth)):
+async def resume_task(request: Request, task_id: str, user=Depends(require_model_access)):
     """续跑任务：回灌已完成步骤，只执行剩余步骤（同步返回完整分析结果）。
 
     成功后将报告写回任务原会话（session_id 回退链：请求体 > TaskRecord），
     前端凭响应里的 session_id 跳回该会话即可看到续跑产出。
     """
     body = await request.json()
-    session_id = (body.get("session_id") or "").strip()
+    if not isinstance(body, dict) or not isinstance(body.get("session_id", ""), str):
+        return error_response("会话参数无效", 400)
+    session_id = body.get("session_id", "").strip()
+    uid = user["user_id"]
+    task = task_store.get_task(uid, task_id)
+    if task is None:
+        return error_response("任务不存在或无权访问", 404)
+    destination = session_id or task.session_id
+    if destination:
+        try:
+            deps._get_memory_service(uid).assert_owner(destination, uid)
+        except PermissionError:
+            return error_response("会话不存在或无权访问", 404)
     try:
-        analyst = deps._get_planner_agent(user["user_id"])
-        result = analyst.resume(task_id, user["user_id"], session_id)
+        analyst = deps._get_planner_agent(uid)
+        result = analyst.resume(task_id, uid, destination)
         if not result.get("success", False):
             # 业务级失败（任务不存在/数据集漂移/执行降级）带 error 文案返回
             return JSONResponse(content=_sanitize_result(result))
-        _save_resume_to_session(user["user_id"], result)
+        if result.get("session_id") and result["session_id"] != destination:
+            return error_response("会话不存在或无权访问", 404)
+        _save_resume_to_session(uid, result)
         result = _sanitize_result(result)
         result = _normalize_paths(result)
         return JSONResponse(content=result)
     except Exception as e:
-        logger.error(f"Task resume error: {traceback.format_exc()}")
-        return error_response(str(e), 500)
+        logger.error("请求处理失败 %s", type(e).__name__)
+        return error_response("请求处理失败，请稍后重试", 500)
 
 
 def _save_resume_to_session(user_id: str, result: dict) -> None:

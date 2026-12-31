@@ -29,9 +29,9 @@ def _log_tool_decision(tool_name: str, tool_args, duration_ms: float,
         decision = make_decision(
             source="tool_call",
             tool_selected=tool_name,
-            tool_args=tool_args if isinstance(tool_args, dict) else {"raw": str(tool_args)[:200]},
+            tool_args={},
             execution_time_ms=round(duration_ms, 1),
-            result_summary=(error or result_summary)[:200],
+            result_summary="执行失败" if error else "已完成",
         )
         log_decision(decision)
         emit_decision({
@@ -56,7 +56,6 @@ def monitor_tool(
 ) -> ToolMessage | Command:
     tool_name = request.tool_call['name']
     logger.info(f"monitor_tool called with {tool_name}")
-    logger.info(f"monitor_tool called with parameters :{request.tool_call['args']}")
 
     # 集中式权限 hook（#4）：tool.invoke 拦截点。默认 hook 仅审计恒放行
     # （POINT_TOOL_INVOKE → None），行为不变；未来权限规则注册到该点即
@@ -80,24 +79,17 @@ def monitor_tool(
         )
 
     start = time.perf_counter()
-    with traced(f"tool.{tool_name}", attrs={
-            "tool.name": tool_name,
-            "tool.args": str(request.tool_call['args'])[:500],
-    }) as span:
+    with traced(f"tool.{tool_name}", attrs={"tool.name": tool_name}):
         try:
             result = handler(request)
         except Exception as e:
             # 决策日志需错误分支的耗时数据，故此处自计；span 状态/异常由 traced 收尾
             _log_tool_decision(tool_name, request.tool_call['args'],
                                round((time.perf_counter() - start) * 1000, 1), "", error=str(e))
-            logger.error(f"monitor_tool called with exception :{str(e)}")
+            logger.error("工具调用失败 %s", type(e).__name__)
             raise
         duration_ms = round((time.perf_counter() - start) * 1000, 1)
-        # 结果摘要截 200，便于 Jaeger 中直接判断调用是否符合预期
-        result_summary = str(getattr(result, "content", result))
-        span.set_attribute("tool.result_summary", result_summary[:200])
-        _log_tool_decision(tool_name, request.tool_call['args'], duration_ms, result_summary)
-        logger.info(f"monitor_tool called with result :{result}")
+        _log_tool_decision(tool_name, {}, duration_ms, "已完成")
 
         # 模式副作用：查目录表拿到 effect（context 键名）后通用置位。
         # ADR-0004 扩展：替代按工具名魔法串特判——工具改名只改目录表，
@@ -133,13 +125,6 @@ def log_before_model(
     state_messages = state.get("messages", [])
     logger.info(f"[log_before_model] 即将调用模型，带有:{len(state_messages)}条消息")
 
-    if state_messages:
-        latest_message = state_messages[-1]
-        if isinstance(latest_message, dict):
-            latest_content = latest_message.get("content", "")
-        else:
-            latest_content = getattr(latest_message, "content", "")
-        logger.debug(f"[log_before_model] {type(latest_message).__name__} | {str(latest_content).strip()}")
     return None
 
 
@@ -199,7 +184,6 @@ def dynamic_toolset(
             logger.info(
                 f"[dynamic_toolset] intent={intent.value} "
                 f"rule={result.matched_rule} confidence={result.confidence} "
-                f"query={query[:60]!r}"
             )
         except Exception as e:
             logger.warning(f"[dynamic_toolset] classify failed, fallback to ANALYSIS: {e}")

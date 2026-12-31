@@ -32,6 +32,19 @@ class PipelineContext:
     errors: list[str] = field(default_factory=list)
     completed_steps: set[int] = field(default_factory=set)
 
+    # ── 事实与校验（分析质量专项 B1）──
+    # analysis_spec: 本轮已确认口径；facts: 原始精度数值与依赖；checks: 校验结果；
+    # fact_summary: 服务端程序渲染的核验摘要（与自由文本分开展示）；clarification: 口径澄清
+    analysis_spec: dict | None = None
+    facts: list[dict] = field(default_factory=list)
+    checks: list[dict] = field(default_factory=list)
+    fact_summary: dict | None = None
+    fact_published: bool = False
+    clarification: str = ""
+
+    # ── 调度与观测指标（D）：排队/首内容/SQL 尝试/复算/重复调用/并发模式 ──
+    run_metrics: dict = field(default_factory=dict)
+
     # ── WorkflowRunner 执行边界（#3）：请求级 journal 与结果缓存 ──
     # journal: 每次 LLM 执行边界调用的记录 [{label, phase, status, duration_ms, error, at}]，
     #          P1 TaskRecord 持久化的数据源；stage_cache: 请求内结果缓存

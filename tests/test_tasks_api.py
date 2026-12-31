@@ -99,12 +99,15 @@ def test_resume_serializes_pipeline_context_and_writes_back(client, auth_headers
     writes = []
 
     class _MemStub:
+        def assert_owner(self, session_id, user_id):
+            assert (session_id, user_id) == ("sess_orig", auth["user_id"])
+
         def end_turn(self, user_id, session_id, query, assistant_response, **kw):
             writes.append((user_id, session_id, query, assistant_response))
 
     swap_srv_seam("_get_planner_agent", lambda uid: fake)
     swap_srv_seam("_get_memory_service", lambda uid: _MemStub())
-    rec = _seed_task(owner=auth["user_id"])
+    rec = _seed_task(owner=auth["user_id"], session_id="sess_orig")
     r = client.post(f"/api/tasks/{rec.id}/resume", json={}, headers=auth_headers)
     assert r.status_code == 200
     body = r.json()

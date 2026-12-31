@@ -113,11 +113,11 @@ _STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 if os.path.isdir(_STATIC_DIR):
     app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
 
-def start_server(host: str = "0.0.0.0", port: int = 8502):
+def start_server(host: str = "127.0.0.1", port: int = 8502):
     """启动 FastAPI 服务。"""
     import uvicorn
-    uvicorn.run(app, host=host, port=port)
+    uvicorn.run(app, host=host, port=port, proxy_headers=False)
 
 
 if __name__ == "__main__":
-    start_server()
+    start_server(host=os.getenv("INSIGHTFORGE_BIND_HOST", "127.0.0.1"))

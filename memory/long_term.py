@@ -114,6 +114,13 @@ class LongTermMemory:
     def save_summary(self, user_id: str, summary: str, turn_count: int = 0, session_id: str = ""):
         """保存对话摘要（ADR-0003：终版会话摘要带 session_id，Phase 3 写入；Phase 1 不再由压缩调用）。"""
         with self._get_conn() as conn:
+            if session_id:
+                conn.execute("BEGIN IMMEDIATE")
+                if not conn.execute(
+                    "SELECT 1 FROM chat_sessions WHERE user_id = ? AND session_id = ?",
+                    (user_id, session_id),
+                ).fetchone():
+                    raise PermissionError("会话不存在或无权访问")
             conn.execute(
                 "INSERT INTO memory_summaries (user_id, session_id, summary, turn_count, created_at) VALUES (?, ?, ?, ?, ?)",
                 (user_id, session_id, summary, turn_count, datetime.now().isoformat()),
@@ -123,8 +130,7 @@ class LongTermMemory:
 
     def get_recent_summaries(self, user_id: str, limit: int = 5) -> list[dict]:
         """获取用户最近的对话摘要（含 session_id，便于按会话归属；带 OTel Span：memory.recall）。"""
-        with traced("memory.recall", attrs={"memory.user_id": user_id,
-                                            "memory.limit": limit}) as span:
+        with traced("memory.recall", attrs={"memory.limit": limit}) as span:
             with self._get_conn() as conn:
                 rows = conn.execute(
                     "SELECT session_id, summary, turn_count, created_at FROM memory_summaries "
@@ -180,6 +186,7 @@ class LongTermMemory:
                 "DELETE FROM conversation_history WHERE session_id = ?",
                 (session_id,),
             )
+            conn.execute("DELETE FROM memory_summaries WHERE session_id = ?", (session_id,))
             conn.execute(
                 "DELETE FROM chat_sessions WHERE session_id = ?",
                 (session_id,),
@@ -342,6 +349,12 @@ class LongTermMemory:
                                session_id: str = ""):
         """保存一对问答（用户消息 + 助手回复），自动计算 turn_index。"""
         with self._get_conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if session_id and not conn.execute(
+                "SELECT 1 FROM chat_sessions WHERE session_id = ? AND user_id = ?",
+                (session_id, user_id),
+            ).fetchone():
+                raise PermissionError("会话不存在或无权访问")
             row = conn.execute(
                 "SELECT COALESCE(MAX(turn_index), -1) AS max_idx FROM conversation_history WHERE session_id = ?",
                 (session_id,),
@@ -357,7 +370,6 @@ class LongTermMemory:
                 "INSERT INTO conversation_history (user_id, session_id, role, content, turn_index, created_at) VALUES (?, ?, ?, ?, ?, ?)",
                 (user_id, session_id, "assistant", assistant_msg, next_idx, now),
             )
-            conn.commit()
             # 同时更新会话的 updated_at
             conn.execute(
                 "UPDATE chat_sessions SET updated_at = ? WHERE session_id = ?",

@@ -160,7 +160,7 @@ def test_chat_error_token_on_agent_failure(client, auth_headers, swap_srv_seam):
     r = client.post("/api/chat", json={"query": "出错的请求"}, headers=auth_headers)
 
     assert r.status_code == 200  # SSE 已开流，错误以 token 下发而非状态码
-    assert "data: [ERROR] boom\n\n" in r.text
+    assert "data: [ERROR] 模型服务请求失败，请检查配置或稍后重试\n\n" in r.text
     assert "[DONE]" not in r.text
     # 异常路径不写记忆
     assert mem.end_calls == []

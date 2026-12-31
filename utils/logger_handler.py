@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 from logging.handlers import TimedRotatingFileHandler
 
 from utils.path_tool import get_abs_path
@@ -13,7 +14,18 @@ if not os.path.exists(LOG_ROOT):
 # （防 logs/ 无限增长；对应 SECURITY_AND_LIMITATIONS 的日志容量上限补全）
 LOG_BACKUP_COUNT = 30
 
-DEFAULT_LOG_FORMAT = logging.Formatter(
+_SECRET = re.compile(
+    r"(?i)\b(?:sk-[a-z0-9_.-]{12,}|test-api-key-[0-9a-f]{32}|(?:bearer\s+)[a-z0-9._~+/=-]+)"
+    r"|(?:api[_-]?key|password|token|secret|authorization|access[_-]?key|settings_key)['\x22]*\s*[:=]\s*['\x22]?[^\s,'\x22]+",
+)
+
+
+class RedactedFormatter(logging.Formatter):
+    def format(self, record):
+        return _SECRET.sub("[已脱敏]", super().format(record))
+
+
+DEFAULT_LOG_FORMAT = RedactedFormatter(
     "%(asctime)s - %(name)s - %(levelname)s - %(filename)s:%(lineno)d - %(message)s"
 )
 

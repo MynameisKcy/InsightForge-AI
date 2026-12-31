@@ -59,6 +59,12 @@ def _stage_timeout_seconds() -> float:
         return float(_DEFAULT_STAGE_TIMEOUT)
 
 
+def _concurrency_mode() -> str:
+    """独立分析并发模式：serial / 2way(两路试运行) / 3way(默认三路对照)。"""
+    mode = os.getenv("ANALYSIS_CONCURRENCY_MODE", "3way").strip().lower()
+    return mode if mode in ("serial", "2way", "3way") else "3way"
+
+
 def _goal_evaluator_enabled() -> bool:
     """Goal 判断器开关（config/agent.yml goal_evaluator.enabled，缺省开）。
     关掉可省每次分析末尾的 1 次 LLM 调用。"""
@@ -77,11 +83,13 @@ class RequestContext:
     """
 
     __slots__ = ("user_id", "session_id", "csv_path", "dataset_name",
-                 "dataset_desc", "query", "primary_table", "workflow")
+                 "dataset_desc", "query", "primary_table", "workflow",
+                 "base_version_id")
 
     def __init__(self, user_id: str = "default", session_id: str = "",
                  csv_path: str = "", dataset_name: str = "",
-                 dataset_desc: str = "", query: str = "", primary_table: str = ""):
+                 dataset_desc: str = "", query: str = "", primary_table: str = "",
+                 base_version_id: str = ""):
         self.user_id = user_id or "default"
         self.session_id = session_id
         self.csv_path = csv_path
@@ -96,6 +104,8 @@ class RequestContext:
         # 请求级 WorkflowRunner（#3）：由 run()/run_stream() 在 pctx 创建后注入，
         # 三个 AnalysisAgent 共享同一 journal/stage_cache 引用；None = 未创建。
         self.workflow: WorkflowRunner | None = None
+        # 跨轮复用基线版本（可选；仅授权版本内的结构化结果可复用）
+        self.base_version_id = base_version_id
 
 
 PLANNER_SYSTEM_PROMPT = """你是一个 AI 数据分析系统的任务规划器。根据用户的问题与数据特点，制定分析计划。
@@ -270,16 +280,40 @@ class PlannerAgent(BaseAgent):
         ctx = RequestContext(user_id=user_id, session_id=session_id,
                              csv_path=csv_path, dataset_name=dataset_name,
                              dataset_desc=dataset_desc, query=input_data.get("query", ""),
-                             primary_table=primary_table)
+                             primary_table=primary_table,
+                             base_version_id=input_data.get("base_version_id", "") or "")
 
         # 确保该 user 的 DuckDB 实例加载了本次所需 CSV（实例内部按 last_loaded_csv 判重）
         if csv_path and os.path.exists(csv_path):
             from database.duckdb_manager import init_duckdb
             init_duckdb(csv_path=csv_path, user_id=user_id)
 
-        if dataset_name:
-            logger.info(f"Planner using dataset: {dataset_name} ({csv_path}) for user={user_id}")
         return ctx
+
+    @staticmethod
+    def _init_run_metrics(pctx: PipelineContext) -> None:
+        pctx.run_metrics = {
+            "_perf_start": time.perf_counter(),
+            "queue_ms": 0.0,
+            "first_content_ms": None,
+            "steps": [],
+            "sql_attempts": 0,
+            "semantic_repairs": 0,
+            "recompute_queries": 0,
+            "duplicate_calls": 0,
+            "concurrency_mode": _concurrency_mode(),
+            "concurrency_groups": [],
+            "reused_structured_result": False,
+        }
+
+    @staticmethod
+    def _finalize_run_metrics(pctx: PipelineContext) -> dict:
+        cache_hits = sum(1 for e in (pctx.journal or [])
+                         if isinstance(e, dict) and e.get("status") == "cache_hit")
+        public = {k: v for k, v in pctx.run_metrics.items() if not str(k).startswith("_")}
+        public["duplicate_calls"] = int(public.get("duplicate_calls", 0)) + cache_hits
+        public.setdefault("queue_ms", 0.0)
+        return public
 
     @staticmethod
     def _emit_progress(event_type: str, data: dict | None = None) -> None:
@@ -321,8 +355,6 @@ class PlannerAgent(BaseAgent):
             title = plan_data.get("title", "数据分析报告")
             reasoning = plan_data.get("reasoning", "")
             plan_span.set_attribute("planner.step_count", len(plan))
-            plan_span.set_attribute("planner.title", title[:100])
-            plan_span.set_attribute("planner.reasoning", reasoning[:200])
 
         if not plan:
             # 如果 LLM 规划失败，使用默认计划
@@ -368,6 +400,7 @@ class PlannerAgent(BaseAgent):
 
         # 2. 按计划执行
         pctx = PipelineContext(title=title)
+        self._init_run_metrics(pctx)
         # 请求级 WorkflowRunner：三个 AnalysisAgent 共享 journal/stage_cache（#3）
         ctx.workflow = WorkflowRunner(pctx.journal, pctx.stage_cache)
 
@@ -386,6 +419,7 @@ class PlannerAgent(BaseAgent):
         # 阶段 1.5 / 2.1:识别 trend+product+risk 三并发组(depends_on 完全相同的
         # 三个 AnalysisAgent)。预扫描一次性识别,for 循环里遇组头时改 gather。
         parallel_group = self._detect_analysis_concurrency_group(plan)
+        pctx.run_metrics["_plan_ready_perf"] = time.perf_counter()
 
         try:
             for step in plan:
@@ -422,7 +456,6 @@ class PlannerAgent(BaseAgent):
                     # 成员 step 已被并发组处理,跳过(避免重复执行)
                     continue
 
-                logger.info(f"Executing step {step_num}: {agent_name} - {step.get('task', query)}")
                 self._emit_progress("step_start", {"step": step_num})
 
                 # 每步一个 planner.step span（观测）包住 _execute_step（阶段级容错）；
@@ -510,6 +543,14 @@ class PlannerAgent(BaseAgent):
             "success": pctx.success,
             "task_id": rec.id if rec is not None else None,
             "goal_check": goal_check,
+            # 事实与校验（B1/B2）：服务端渲染摘要与自由文本分开展示
+            "analysis_spec": pctx.analysis_spec,
+            "facts": pctx.facts,
+            "checks": pctx.checks,
+            "fact_summary": pctx.fact_summary,
+            "fact_published": pctx.fact_published,
+            "clarification": pctx.clarification,
+            "run_metrics": self._finalize_run_metrics(pctx),
         }
 
     def _format_history(self, history: list[dict]) -> str:
@@ -584,7 +625,10 @@ class PlannerAgent(BaseAgent):
 
         # 2. 按计划逐步执行
         pctx = PipelineContext(title=title)
+        self._init_run_metrics(pctx)
         ctx.workflow = WorkflowRunner(pctx.journal, pctx.stage_cache)
+        parallel_group = self._detect_analysis_concurrency_group(plan)
+        pctx.run_metrics["_plan_ready_perf"] = time.perf_counter()
 
         for step in plan:
             # 客户端断连取消：步骤边界检查（与 run() 一致）
@@ -599,6 +643,17 @@ class PlannerAgent(BaseAgent):
             if not self._deps_ready(step, pctx):
                 logger.warning(f"Step {step_num} depends on {step.get('depends_on', [])} "
                                f"which is not ready, skipping")
+                continue
+
+            # 并发组（与 run 共用同一执行逻辑）
+            if parallel_group and step_num == parallel_group["head_step_num"]:
+                for s in parallel_group["steps"]:
+                    yield ("step_start", {"step": s["step"], "agent": s.get("agent", ""),
+                                          "task": s.get("task", query)})
+                self._execute_analysis_group_concurrent(parallel_group, pctx, ctx, query)
+                yield ("status", "并发分析完成")
+                continue
+            if parallel_group and step_num in parallel_group["member_step_nums"]:
                 continue
 
             yield ("step_start", {"step": step_num, "agent": agent_name, "task": task})
@@ -638,6 +693,13 @@ class PlannerAgent(BaseAgent):
                 "csv_path": ctx.csv_path,
             },
             "success": pctx.success,
+            "analysis_spec": pctx.analysis_spec,
+            "facts": pctx.facts,
+            "checks": pctx.checks,
+            "fact_summary": pctx.fact_summary,
+            "fact_published": pctx.fact_published,
+            "clarification": pctx.clarification,
+            "run_metrics": self._finalize_run_metrics(pctx),
         }
         yield ("done", final_result)
 
@@ -707,11 +769,26 @@ class PlannerAgent(BaseAgent):
             reset_request_context(token)
             # 无论成功失败都报告时长(失败也占用 wall-clock,优化 ROI 需看见)
             stage_duration_ms = round((time.perf_counter() - stage_start) * 1000, 1)
+            plan_perf = pctx.run_metrics.get(
+                "_plan_ready_perf", pctx.run_metrics.get("_perf_start", stage_start))
+            queue_ms = round(max(0.0, stage_start - plan_perf) * 1000, 1)
+            pctx.run_metrics.setdefault("steps", []).append({
+                "step": step_num, "agent": agent_name,
+                "queue_ms": queue_ms, "duration_ms": stage_duration_ms,
+                "status": stage_status,
+            })
+            if stage_status == "ok" and pctx.run_metrics.get("first_content_ms") is None:
+                perf_start = pctx.run_metrics.get("_perf_start", stage_start)
+                pctx.run_metrics["first_content_ms"] = round(
+                    (time.perf_counter() - perf_start) * 1000, 1)
             self._emit_progress("step_timing", {
                 "step": step_num,
                 "agent": agent_name,
                 "duration_ms": stage_duration_ms,
                 "status": stage_status,
+                "queue_ms": queue_ms,
+                "sql_attempts": pctx.run_metrics.get("sql_attempts", 0),
+                "recompute_queries": pctx.run_metrics.get("recompute_queries", 0),
             })
 
     async def _execute_step_async(self, step: dict, pctx: PipelineContext,
@@ -781,86 +858,208 @@ class PlannerAgent(BaseAgent):
             })
 
     @staticmethod
-    def _detect_analysis_concurrency_group(plan: list[dict]) -> dict | None:
-        """阶段 1.5 / 2.1:识别 trend+product+risk 三并发组(返回 None = 串行)。
+    def _detect_analysis_concurrency_group(plan: list[dict], mode: str | None = None) -> dict | None:
+        """识别可并发的独立分析组（返回 None = 串行）。
 
-        判定条件:plan 中同时存在 trend_analysis / product_analysis / risk_analysis
-        三个 step,且三者的 depends_on 完全相同(通常都是 [sql_step_num])。返回
-        dict 含 head_step_num(组头 step_num,for 循环中先遇到的那个)和
-        member_step_nums(被 gather 跳过的另两个)。
-
-        不改 plan 本身:组内 step 仍在 plan 列表里原序,for 循环按 step_num
-        顺序处理(用户视角流水线不变),只是组内 step 共享一个 gather 任务。
+        - 3way（默认对照）：trend/product/risk 三件套 depends_on 完全相同；
+        - 2way（试运行）：同一依赖下已就绪的任意两个独立分析模块；
+        - serial：不并发。
+        不改 plan 本身：组内成员 step 由组头统一执行并合并，其余步骤照常串行。
         """
-        if not plan or len(plan) < 3:
+        mode = (mode if mode is not None else _concurrency_mode()).strip().lower()
+        if mode not in ("2way", "3way") or not plan:
             return None
-        by_agent: dict[str, dict] = {s.get("agent", ""): s for s in plan}
-        if not {"trend_analysis", "product_analysis", "risk_analysis"}.issubset(by_agent):
+        analysis_agents = {"trend_analysis", "product_analysis", "risk_analysis"}
+        selected = [s for s in plan
+                    if s.get("agent") in analysis_agents and isinstance(s.get("step"), int)]
+        if len(selected) < (3 if mode == "3way" else 2):
             return None
-        t, p, r = by_agent["trend_analysis"], by_agent["product_analysis"], by_agent["risk_analysis"]
-        t_deps = sorted(t.get("depends_on", []))
-        p_deps = sorted(p.get("depends_on", []))
-        r_deps = sorted(r.get("depends_on", []))
-        if t_deps != p_deps or t_deps != r_deps:
-            # 依赖不一致 → 暂不并发(避免破坏依赖语义)
+        required = 3 if mode == "3way" else 2
+        groups: dict[tuple, list[dict]] = {}
+        for s in sorted(selected, key=lambda x: x["step"]):
+            key = tuple(sorted(s.get("depends_on", [])))
+            groups.setdefault(key, []).append(s)
+        chosen = None
+        for steps in groups.values():
+            if len(steps) >= required:
+                chosen = steps[:required]
+                break
+        if chosen is None:
             return None
-        members = [t["step"], p["step"], r["step"]]
-        head = min(members)
+        if mode == "3way" and {s.get("agent") for s in chosen} != analysis_agents:
+            return None
+        head = chosen[0]["step"]
         return {
             "head_step_num": head,
-            "member_step_nums": [m for m in members if m != head],
-            "steps": [t, p, r],
+            "member_step_nums": [s["step"] for s in chosen[1:]],
+            "steps": chosen,
+            "mode": mode,
+            "concurrency": len(chosen),
         }
+
+    @staticmethod
+    def _make_worker_context(pctx: "PipelineContext") -> "PipelineContext":
+        """工作线程只读输入：复制必要输入字段到独立上下文，不直接写主线程 pctx。"""
+        wctx = PipelineContext(title=pctx.title)
+        wctx.dataframe_json = pctx.dataframe_json
+        wctx.sql_result = pctx.sql_result
+        wctx.stage_cache = pctx.stage_cache
+        wctx.journal = pctx.journal
+        wctx.analysis_spec = pctx.analysis_spec
+        return wctx
+
+    @staticmethod
+    def _copy_request_context(ctx: "RequestContext") -> "RequestContext":
+        c = RequestContext(user_id=ctx.user_id, session_id=ctx.session_id,
+                           csv_path=ctx.csv_path, dataset_name=ctx.dataset_name,
+                           dataset_desc=ctx.dataset_desc, query=ctx.query,
+                           primary_table=ctx.primary_table)
+        c.workflow = ctx.workflow
+        return c
+
+    def _run_group_branch(self, step: dict, pctx: "PipelineContext",
+                          ctx: "RequestContext", submit_ts: float) -> dict:
+        """工作线程入口：只读输入 → 返回独立结果（由主线程按步骤编号合并）。"""
+        agent_name = step.get("agent", "")
+        task = step.get("task", "")
+        started_at = time.perf_counter()
+        queue_ms = round(max(0.0, started_at - submit_ts) * 1000, 1)
+        token = set_request_context(ctx.user_id, ctx.session_id)
+        try:
+            handler = self._agent_map.get(agent_name)
+            if handler is None:
+                return {"status": "failed", "error": f"未知 agent: {agent_name}",
+                        "queue_ms": queue_ms, "duration_ms": 0.0}
+            wctx = self._make_worker_context(pctx)
+            wctx_ctx = self._copy_request_context(ctx)
+            handler(task, wctx, wctx_ctx)
+            result_val = self._capture_stage_result(wctx, agent_name)
+            duration_ms = round((time.perf_counter() - started_at) * 1000, 1)
+            perf_start = pctx.run_metrics.get("_perf_start", started_at)
+            return {
+                "status": "ok", "result": result_val,
+                "queue_ms": queue_ms, "duration_ms": duration_ms,
+                "finished_rel_ms": round((time.perf_counter() - perf_start) * 1000, 1),
+            }
+        except PipelineCancelledError:
+            raise
+        except Exception as e:
+            return {"status": "failed", "error": str(e), "queue_ms": queue_ms,
+                    "duration_ms": round((time.perf_counter() - started_at) * 1000, 1)}
+        finally:
+            reset_request_context(token)
 
     def _execute_analysis_group_concurrent(self, group: dict, pctx: "PipelineContext",
                                            ctx: "RequestContext", query: str) -> None:
-        """阶段 1.5 / 2.1:用 asyncio.run 同步启动一个临时 loop,gather 跑三个
-        _execute_step_async。组头先 emit step_start,三个 step 各自 emit 自己的
-        step_done/step_error + step_timing(沿用 _execute_step_async 契约)。
+        """执行独立分析并发组：工作线程独立结果 → 主线程按步骤编号合并。
 
-        等价性:三个 _execute_step_async 在 default executor 跑各自的同步 handler,
-        与原串行三次 _execute_step 行为完全一致(同 handler + 同 pctx 写),
-        输出槽位 pctx.trend_result / product_result / risk_result 各一。
-        任何 step 失败被 gather 转成 Exception,降级走 _write_degradation。
+        - 超时后拒收迟到结果（弃用标记 + 降级占位），线程退出前仍占 executor 槽位；
+        - 取消后停止提交新任务，等待中检测取消即抛出 PipelineCancelledError；
+        - 一支失败不影响其余分支结果合并。
         """
         all_steps = group["steps"]
-        all_step_nums = [s["step"] for s in all_steps]
+        mode = group.get("mode") or ("3way" if len(all_steps) >= 3 else "2way")
+        pctx.run_metrics.setdefault("concurrency_groups", []).append(
+            {"mode": mode, "requested": len(all_steps)})
 
-        # emit 三个 step_start(同原串行语义,前端步骤清单先全部置 active)
         for s in all_steps:
             self._emit_progress("step_start", {"step": s["step"]})
-            logger.info(f"Executing step {s['step']} (concurrent): {s['agent']} - {s.get('task', query)}")
 
-        # 父 span:planner.step.group_concurrent 标记本次为并发
-        with traced("planner.step.group_concurrent",
-                    attrs={"planner.agent_names": [s["agent"] for s in all_steps],
-                           "planner.step_indexes": all_step_nums,
-                           "planner.concurrent": True},
-                    mark_success=False) as group_span:
-            try:
-                asyncio.run(self._gather_analysis_steps(all_steps, pctx, ctx))
-                # 任意失败由 _execute_step_async 内部 _write_degradation 处理
-                group_span.set_attribute(ATTR_STATUS, "success")
-            except Exception as e:
-                # gather 整体异常(理论上不会,各 step 内部已 try/except)兜底
-                logger.error(f"Concurrent analysis group failed: {e}")
-                logger.error(traceback.format_exc())
-                group_span.set_attribute(ATTR_STATUS, "error")
+        # 取消后不再提交任何新任务
+        raise_if_cancelled()
 
-        # emit 三个 step_done / step_error(根据 pctx.completed_steps 判定)
-        for s in all_steps:
-            if s["step"] in pctx.completed_steps:
-                self._emit_progress("step_done", {"step": s["step"]})
+        timeout = _stage_timeout_seconds()
+        slots = max(1, len(all_steps))
+        executor = ThreadPoolExecutor(max_workers=slots)
+        submitted: list[tuple[dict, object, float]] = []
+        results: list[tuple[dict, dict | None]] = []
+        try:
+            for s in all_steps:
+                raise_if_cancelled()
+                submit_ts = time.perf_counter()
+                fut = executor.submit(self._run_group_branch, s, pctx, ctx, submit_ts)
+                submitted.append((s, fut, submit_ts))
+
+            for s, fut, submit_ts in submitted:
+                step_num, agent_name = s["step"], s.get("agent", "")
+                while True:
+                    raise_if_cancelled()
+                    if timeout and timeout > 0:
+                        remaining = max(0.0, (submit_ts + timeout) - time.perf_counter())
+                        wait_slice = min(0.05, max(0.0, remaining))
+                    else:
+                        remaining = None
+                        wait_slice = 0.05
+                    try:
+                        res = fut.result(timeout=wait_slice)
+                        results.append((s, res))
+                        break
+                    except _FuturesTimeout:
+                        if remaining is not None and remaining <= 0.0:
+                            # 超时：拒收迟到结果；线程退出前仍占用该 executor 槽位
+                            pctx.abandoned_agents.add(agent_name)
+                            pctx.errors.append(
+                                f"Step {step_num} ({agent_name}) timeout after {timeout}s")
+                            self._write_degradation(pctx, agent_name, f"超时（{timeout}s）")
+                            pctx.run_metrics.setdefault("steps", []).append({
+                                "step": step_num, "agent": agent_name,
+                                "queue_ms": 0.0, "duration_ms": round(timeout * 1000, 1),
+                                "status": "failed",
+                            })
+                            self._emit_progress("step_timing", {
+                                "step": step_num, "agent": agent_name,
+                                "duration_ms": round(timeout * 1000, 1),
+                                "status": "failed", "queue_ms": 0.0,
+                            })
+                            self._emit_progress("step_error", {"step": step_num})
+                            results.append((s, None))
+                            break
+                        continue
+                    except Exception as e:
+                        results.append((s, {"status": "failed", "error": str(e),
+                                            "queue_ms": 0.0, "duration_ms": 0.0}))
+                        break
+        finally:
+            executor.shutdown(wait=False)
+
+        # 主线程按步骤编号合并结果（迟到线程的返回值不会被读取）
+        for s, res in sorted(results, key=lambda pair: pair[0]["step"]):
+            step_num, agent_name = s["step"], s.get("agent", "")
+            if res is None:
+                continue
+            if res.get("status") == "ok":
+                field = _STAGE_RESULT_FIELD.get(agent_name)
+                if field and res.get("result") is not None:
+                    setattr(pctx, field, res["result"])
+                pctx.completed_steps.add(step_num)
+                pctx.run_metrics.setdefault("steps", []).append({
+                    "step": step_num, "agent": agent_name,
+                    "queue_ms": res.get("queue_ms", 0.0),
+                    "duration_ms": res.get("duration_ms", 0.0), "status": "ok",
+                })
+                if pctx.run_metrics.get("first_content_ms") is None:
+                    pctx.run_metrics["first_content_ms"] = res.get("finished_rel_ms")
+                self._emit_progress("step_done", {"step": step_num})
+                self._emit_progress("step_timing", {
+                    "step": step_num, "agent": agent_name,
+                    "duration_ms": res.get("duration_ms", 0.0),
+                    "status": "ok", "queue_ms": res.get("queue_ms", 0.0),
+                })
             else:
-                self._emit_progress("step_error", {"step": s["step"]})
-
-    async def _gather_analysis_steps(self, steps: list[dict], pctx: "PipelineContext",
-                                     ctx: "RequestContext") -> None:
-        """asyncio.gather wrapper,return_exceptions=True 让单步失败不影响其他。"""
-        await asyncio.gather(
-            *[self._execute_step_async(s, pctx, ctx) for s in steps],
-            return_exceptions=True,
-        )
+                err = res.get("error") or "unknown error"
+                pctx.errors.append(f"Step {step_num} ({agent_name}) failed: {err}")
+                self._write_degradation(pctx, agent_name, str(err))
+                pctx.run_metrics.setdefault("steps", []).append({
+                    "step": step_num, "agent": agent_name,
+                    "queue_ms": res.get("queue_ms", 0.0),
+                    "duration_ms": res.get("duration_ms", 0.0), "status": "failed",
+                })
+                self._emit_progress("step_error", {"step": step_num})
+                self._emit_progress("step_timing", {
+                    "step": step_num, "agent": agent_name,
+                    "duration_ms": res.get("duration_ms", 0.0),
+                    "status": "failed", "queue_ms": res.get("queue_ms", 0.0),
+                })
 
     @staticmethod
     def _write_degradation(pctx: PipelineContext, agent_name: str, reason: str) -> None:
@@ -879,25 +1078,115 @@ class PlannerAgent(BaseAgent):
         })
 
     def _run_sql(self, task: str, pctx: PipelineContext, ctx: "RequestContext") -> None:
-        """执行 SQL 查询（按 ctx.user_id 隔离数据层）。"""
+        """执行 SQL 查询（按 ctx.user_id 隔离数据层）+ 已确认口径的事实校验。"""
+        from agents.analysis_facts import (
+            build_facts_and_checks,
+            build_spec_for_query,
+            fact_blocking_enabled,
+            lookup_dataset_revision,
+        )
+        spec = None
+        clarification = ""
+        try:
+            # 结合用户原话 + 当前表语义生成口径；多个日期列/金额口径歧义时澄清
+            spec, clarification = build_spec_for_query(
+                ctx.query or task, ctx.user_id, ctx.primary_table)
+        except Exception as e:
+            logger.warning(f"AnalysisSpec parse failed: {e}")
+        if clarification:
+            pctx.clarification = clarification
+            pctx.fact_summary = {"text": clarification, "facts": [], "verified": False,
+                                 "clarification": True}
+        if spec is not None:
+            pctx.analysis_spec = spec.to_dict()
+
         result = self.sql_agent.run({
             "task": task,
             "user_id": ctx.user_id,
             # 主表名（DataResolver 选出）下传到 SQLAgent，让 get_enhanced_schema_text
             # 只暴露该表到 LLM prompt，避免同 user 其它数据集被意外 JOIN 污染。
             "primary_table": ctx.primary_table,
+            "analysis_spec": pctx.analysis_spec,
         })
         pctx.sql_result = result
+        pctx.run_metrics["sql_attempts"] = int(result.get("attempts", 0) or 0)
+        pctx.run_metrics["semantic_repairs"] = int(result.get("semantic_repairs", 0) or 0)
         # SQLAgent 成功时返回 {"error": None, ...}，失败时 {"error": "msg", ...}。
         # 必须用 not result.get("error") 判断（key 恒存在，None 表示成功），
         # 不能用 "error" not in result（恒为 False，导致 dataframe_json 永不赋值）。
         if not result.get("error"):
             pctx.dataframe_json = result.get("dataframe_json", "[]")
+            if spec is not None:
+                try:
+                    from database.duckdb_manager import init_duckdb
+                    db = init_duckdb(user_id=ctx.user_id)
+                    table = ctx.primary_table or getattr(db, "table_name", "") or spec.table
+                    current_rev = lookup_dataset_revision(ctx.user_id, table)
+                    reused = self._reuse_base_version(ctx, spec, current_rev)
+                    if reused:
+                        # 确定性复用：授权版本内、同口径/数据版本/计算版本的结构化结果
+                        pctx.facts = list(reused.get("facts") or [])
+                        pctx.checks = list(reused.get("checks") or [])
+                        pctx.fact_summary = reused.get("summary") or {}
+                        pctx.fact_published = bool((pctx.fact_summary or {}).get("verified"))
+                        pctx.run_metrics["reused_structured_result"] = True
+                        pctx.run_metrics["duplicate_calls"] = int(
+                            pctx.run_metrics.get("duplicate_calls", 0)) + 1
+                        pctx.run_metrics["_reused_payload"] = reused
+                    else:
+                        verdict = build_facts_and_checks(
+                            spec,
+                            sql=result.get("sql", ""),
+                            sql_result=result,
+                            db=db,
+                            table=table,
+                            current_revision=current_rev or None,
+                            attempt=int(result.get("semantic_repairs", 0) or 0),
+                            enforce=fact_blocking_enabled(),
+                        )
+                        pctx.facts = [fd.to_dict() for fd in verdict.get("facts", [])]
+                        pctx.checks.extend(verdict.get("checks", []))
+                        if verdict.get("recompute") is not None:
+                            pctx.run_metrics["recompute_queries"] = int(
+                                pctx.run_metrics.get("recompute_queries", 0)) + 1
+                        summary = verdict.get("summary") or {}
+                        if verdict.get("blocked"):
+                            # 冲突样本不标"已核验"（旁路阶段仍保留摘要但去掉可信标识）
+                            summary = {**summary, "verified": False}
+                        pctx.fact_summary = summary
+                        pctx.fact_published = bool(verdict.get("published")) and bool(
+                            summary.get("verified"))
+                        if verdict.get("blocked") and fact_blocking_enabled():
+                            pctx.errors.append("事实校验存在冲突，已阻止对应事实发布")
+                except Exception as e:
+                    logger.warning(f"Fact verification failed: {e}")
+                    pctx.checks.append({
+                        "code": "fact_verification_error", "scope": "fact",
+                        "status": "unverifiable", "fact_ids": [], "reason": str(e),
+                        "repair_target": "", "attempt": 0,
+                    })
         else:
             # 失败必须如实标记（此前不追加 errors → success 恒 True，工具路径
             # 与任务终态全被误导为成功）。报告仍照常生成（ReportAgent 渲染
             # 本阶段不可用），但顶层 success=False、任务终态 failed。
             pctx.errors.append(f"SQL 查询失败: {result.get('error')}")
+
+    def _reuse_base_version(self, ctx: "RequestContext", spec, current_rev: str):
+        """按 用户/会话/数据版本/规范化口径/计算版本 校验后复用基线版本结构化结果。"""
+        if not ctx.base_version_id:
+            return None
+        try:
+            from agents.version_reuse import reusable_from_version
+            from memory.version_store import get_version
+            base = get_version(ctx.user_id, ctx.base_version_id)
+            ok, reason, payload = reusable_from_version(
+                ctx.user_id, ctx.session_id, base, spec.to_dict(), current_rev or "")
+            if ok:
+                return payload
+            logger.info(f"version reuse rejected: {reason}")
+        except Exception as e:
+            logger.warning(f"version reuse check failed: {e}")
+        return None
 
     def _run_trend(self, task: str, pctx: PipelineContext, ctx: "RequestContext") -> None:
         """执行趋势分析。"""
@@ -949,9 +1238,31 @@ class PlannerAgent(BaseAgent):
         })
 
     def _run_report(self, task: str, pctx: PipelineContext, ctx: "RequestContext") -> None:
-        """生成报告。"""
+        """生成报告；有核验事实时以事实 ID 引用数值并由程序渲染/校验。"""
+        reused = pctx.run_metrics.get("_reused_payload") or {}
+        if reused.get("report_markdown"):
+            # 跨轮确定性复用：同口径/同数据版本/同计算版本，跳过报告生成
+            pctx.report_result = {
+                "markdown": reused["report_markdown"],
+                "title": pctx.title or task,
+                "path": None,
+                "verified": bool(pctx.fact_published),
+                "fact_summary": pctx.fact_summary,
+                "report_fallback": False,
+                "reused_from_version": ctx.base_version_id,
+            }
+            pctx.run_metrics["duplicate_calls"] = int(
+                pctx.run_metrics.get("duplicate_calls", 0)) + 1
+            self._emit_progress("fact_summary", {
+                "text": (pctx.fact_summary or {}).get("text", ""),
+                "facts": (pctx.fact_summary or {}).get("facts", []),
+                "verified": bool(pctx.fact_published),
+                "version_id": ctx.base_version_id,
+                "fallback": False,
+            })
+            return
         charts = pctx.charts
-        pctx.report_result = self.report_agent.run({
+        result = self.report_agent.run({
             "task": task,
             "sql_result": pctx.sql_result or {},
             "trend_result": pctx.trend_result or {},
@@ -960,8 +1271,46 @@ class PlannerAgent(BaseAgent):
             "charts": charts,
             "title": pctx.title or task,
         })
+        pctx.report_result = result
+        if pctx.facts and pctx.analysis_spec:
+            try:
+                from agents.analysis_facts import facts_to_models, finalize_report
+                from agents.analysis_spec import AnalysisSpec
+                spec = AnalysisSpec.from_dict(pctx.analysis_spec)
+                facts = facts_to_models(pctx.facts)
+                fin = finalize_report(result.get("markdown", ""), spec, facts)
+                pctx.checks.extend(fin.get("checks", []))
+                updated = dict(result)
+                updated["markdown"] = fin["markdown"]
+                updated["fact_summary"] = pctx.fact_summary
+                updated["report_fallback"] = bool(fin.get("fallback"))
+                updated["verified"] = bool(pctx.fact_published)
+                pctx.report_result = updated
+                # 程序渲染摘要也经 progress 通道下发（与自由文本分开展示）
+                self._emit_progress("fact_summary", {
+                    "text": (pctx.fact_summary or {}).get("text", ""),
+                    "facts": (pctx.fact_summary or {}).get("facts", []),
+                    "verified": bool(pctx.fact_published),
+                    "fallback": bool(fin.get("fallback")),
+                })
+            except Exception as e:
+                logger.warning(f"Report fact verification failed: {e}")
+                pctx.checks.append({
+                    "code": "report_verification_error", "scope": "report",
+                    "status": "unverifiable", "fact_ids": [], "reason": str(e),
+                    "repair_target": "", "attempt": 0,
+                })
 
     def _run_export(self, task: str, pctx: PipelineContext, ctx: "RequestContext") -> None:
+        """导出报告（事实校验冲突且启用拦截时禁止导出）。"""
+        from agents.analysis_facts import fact_blocking_enabled
+        if (fact_blocking_enabled() and pctx.analysis_spec
+                and pctx.fact_summary is not None and not pctx.fact_published):
+            pctx.export_result = {"error": "数值校验存在未解决冲突，禁止导出", "files": []}
+            return
+        self._run_export_inner(task, pctx, ctx)
+
+    def _run_export_inner(self, task: str, pctx: PipelineContext, ctx: "RequestContext") -> None:
         """导出报告。
 
         导出格式按用户原始请求（ctx.query）解析：用户显式提到 Word/PDF/HTML/Markdown
@@ -1068,6 +1417,7 @@ class PlannerAgent(BaseAgent):
                              query=rec.query,
                              primary_table=rec.primary_table or resolved_name)
         pctx = PipelineContext(title=rec.title)
+        self._init_run_metrics(pctx)
         ctx.workflow = WorkflowRunner(pctx.journal, pctx.stage_cache)
 
         # 2. 回灌已完成步骤：dataframe_json 快照 + 各阶段结果 + completed_steps
@@ -1078,7 +1428,12 @@ class PlannerAgent(BaseAgent):
                 setattr(pctx, field, result)
         pctx.completed_steps = set(rec.completed_steps or [])
 
-        # 3. 只执行剩余步骤（失败步骤不进 completed_steps，依赖者自动跳过）
+        # 3. 只执行剩余步骤（失败步骤不进 completed_steps，依赖者自动跳过；
+        #    与 run/run_stream 共用同一并发组执行逻辑）
+        remaining_plan = [s for s in rec.plan
+                          if s.get("step", 0) not in pctx.completed_steps]
+        parallel_group = self._detect_analysis_concurrency_group(remaining_plan)
+        pctx.run_metrics["_plan_ready_perf"] = time.perf_counter()
         try:
             for step in rec.plan:
                 try:
@@ -1092,6 +1447,14 @@ class PlannerAgent(BaseAgent):
                     continue
                 if not self._deps_ready(step, pctx):
                     logger.warning(f"Resume: step {step_num} deps not ready, skipping")
+                    continue
+                if parallel_group and step_num == parallel_group["head_step_num"]:
+                    self._execute_analysis_group_concurrent(parallel_group, pctx, ctx, rec.query)
+                    self._persist_task_step(
+                        user_id, task_id, pctx,
+                        [s.get("agent", "") for s in parallel_group["steps"]])
+                    continue
+                if parallel_group and step_num in parallel_group["member_step_nums"]:
                     continue
                 logger.info(f"Resume executing step {step_num}: {agent_name} - "
                             f"{step.get('task', rec.query)}")
@@ -1134,6 +1497,7 @@ class PlannerAgent(BaseAgent):
             "task_id": task_id,
             "session_id": session_id,
             "resumed": True,
+            "run_metrics": self._finalize_run_metrics(pctx),
         }
 
     # ── 计划生成 ──

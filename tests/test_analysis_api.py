@@ -35,7 +35,10 @@ def test_analysis_success(client, auth_headers, swap_srv_seam):
     assert body["report"]["markdown"] == "# 分析报告\n\n销量整体呈上升趋势。"
     assert body["title"] == "销量分析"
     # planner 收到 query + user_id
-    assert analyst.calls == [{"query": "分析销量", "user_id": analyst.calls[0]["user_id"]}]
+    assert len(analyst.calls) == 1
+    assert analyst.calls[0]["query"] == "分析销量"
+    assert analyst.calls[0]["user_id"]
+    assert analyst.calls[0]["session_id"]
     # 分析摘要入记忆，带 [分析结果] 前缀且截断至 500 字
     assert len(mem.end_calls) == 1
     assert mem.end_calls[0]["response"].startswith("[分析结果] # 分析报告")
@@ -50,7 +53,7 @@ def test_analysis_planner_failure_returns_500(client, auth_headers, swap_srv_sea
     r = client.post("/api/analysis", json={"query": "分析"}, headers=auth_headers)
 
     assert r.status_code == 500
-    assert r.json() == {"success": False, "error": "boom"}
+    assert r.json() == {"success": False, "error": "请求处理失败，请稍后重试"}
     # 失败路径不写记忆
     assert mem.end_calls == []
 

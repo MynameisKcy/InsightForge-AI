@@ -1,0 +1,542 @@
+{
+  "oracles": {
+    "sales_row_count": {
+      "kind": "scalar",
+      "value": 120
+    },
+    "sales_region_count": {
+      "kind": "scalar",
+      "value": 4
+    },
+    "sales_products_list": {
+      "kind": "table",
+      "columns": [
+        "产品"
+      ],
+      "rows": [
+        [
+          "云帆CRM专业版"
+        ],
+        [
+          "云帆CRM标准版"
+        ],
+        [
+          "定制开发服务"
+        ],
+        [
+          "数据洞察模块"
+        ]
+      ]
+    },
+    "sales_date_range": {
+      "kind": "table",
+      "columns": [
+        "最早日期",
+        "最晚日期"
+      ],
+      "rows": [
+        [
+          "2024-01-21",
+          "2025-12-25"
+        ]
+      ]
+    },
+    "sales_east_count": {
+      "kind": "scalar",
+      "value": 45
+    },
+    "sales_total_amount": {
+      "kind": "scalar",
+      "value": 2641500.0
+    },
+    "sales_avg_unit_price": {
+      "kind": "scalar",
+      "value": 3604.17
+    },
+    "sales_total_qty": {
+      "kind": "scalar",
+      "value": 809
+    },
+    "sales_max_order_amount": {
+      "kind": "scalar",
+      "value": 80000.0
+    },
+    "sales_total_cost": {
+      "kind": "scalar",
+      "value": 1371825.0
+    },
+    "sales_avg_order_amount": {
+      "kind": "scalar",
+      "value": 22012.5
+    },
+    "sales_yoy_2025": {
+      "kind": "scalar",
+      "value": 73.0233
+    },
+    "sales_sum_2025": {
+      "kind": "scalar",
+      "value": 1674000.0
+    },
+    "sales_sum_2024": {
+      "kind": "scalar",
+      "value": 967500.0
+    },
+    "sales_top_region_2025": {
+      "kind": "scalar",
+      "value": "华东"
+    },
+    "sales_jun_2025": {
+      "kind": "scalar",
+      "value": 501000.0
+    },
+    "sales_quarter_2024": {
+      "kind": "table",
+      "columns": [
+        "季度",
+        "销售额"
+      ],
+      "rows": [
+        [
+          "Q1",
+          262000.0
+        ],
+        [
+          "Q2",
+          352500.0
+        ],
+        [
+          "Q3",
+          96500.0
+        ],
+        [
+          "Q4",
+          256500.0
+        ]
+      ]
+    },
+    "sales_region_ranking": {
+      "kind": "table",
+      "columns": [
+        "区域",
+        "销售额"
+      ],
+      "rows": [
+        [
+          "华东",
+          1007000.0
+        ],
+        [
+          "华北",
+          669000.0
+        ],
+        [
+          "华南",
+          582500.0
+        ],
+        [
+          "西南",
+          383000.0
+        ]
+      ]
+    },
+    "sales_top_product": {
+      "kind": "scalar",
+      "value": "定制开发服务"
+    },
+    "sales_margin_ranking": {
+      "kind": "table",
+      "columns": [
+        "产品",
+        "毛利率"
+      ],
+      "rows": [
+        [
+          "数据洞察模块",
+          65.0
+        ],
+        [
+          "云帆CRM标准版",
+          55.0
+        ],
+        [
+          "云帆CRM专业版",
+          50.0
+        ],
+        [
+          "定制开发服务",
+          35.0
+        ]
+      ]
+    },
+    "sales_category_count": {
+      "kind": "table",
+      "columns": [
+        "类别",
+        "订单数"
+      ],
+      "rows": [
+        [
+          "软件",
+          96
+        ],
+        [
+          "服务",
+          22
+        ],
+        [
+          null,
+          2
+        ]
+      ]
+    },
+    "sales_top_region_avg": {
+      "kind": "scalar",
+      "value": "华南"
+    },
+    "sales_least_qty_product": {
+      "kind": "scalar",
+      "value": "云帆CRM标准版"
+    },
+    "sales_top_month": {
+      "kind": "scalar",
+      "value": "2025-06"
+    },
+    "sales_top_month_amount": {
+      "kind": "scalar",
+      "value": 501000.0
+    },
+    "sales_anomaly_months": {
+      "kind": "table",
+      "columns": [
+        "月份",
+        "销售额"
+      ],
+      "rows": [
+        [
+          "2025-06",
+          501000.0
+        ],
+        [
+          "2025-08",
+          256500.0
+        ]
+      ]
+    },
+    "sales_top_order_region_product": {
+      "kind": "table",
+      "columns": [
+        "区域",
+        "产品"
+      ],
+      "rows": [
+        [
+          "华南",
+          "定制开发服务"
+        ]
+      ]
+    },
+    "sales_east_quarter_table": {
+      "kind": "table",
+      "columns": [
+        "年份",
+        "季度",
+        "销售额"
+      ],
+      "rows": [
+        [
+          2024,
+          "Q1",
+          73000.0
+        ],
+        [
+          2024,
+          "Q2",
+          106500.0
+        ],
+        [
+          2024,
+          "Q3",
+          24000.0
+        ],
+        [
+          2024,
+          "Q4",
+          98500.0
+        ],
+        [
+          2025,
+          "Q1",
+          84000.0
+        ],
+        [
+          2025,
+          "Q2",
+          447000.0
+        ],
+        [
+          2025,
+          "Q3",
+          74000.0
+        ],
+        [
+          2025,
+          "Q4",
+          100000.0
+        ]
+      ]
+    },
+    "sales_top3_months_2025": {
+      "kind": "table",
+      "columns": [
+        "月份",
+        "销售额"
+      ],
+      "rows": [
+        [
+          "2025-06",
+          501000.0
+        ],
+        [
+          "2025-08",
+          256500.0
+        ],
+        [
+          "2025-02",
+          223000.0
+        ]
+      ]
+    },
+    "sales_quarter_region_2025_2024": {
+      "kind": "table",
+      "columns": [
+        "年份",
+        "季度",
+        "区域",
+        "销售额"
+      ],
+      "rows": [
+        [
+          2024,
+          "Q1",
+          "华东",
+          73000.0
+        ],
+        [
+          2024,
+          "Q1",
+          "华北",
+          168000.0
+        ],
+        [
+          2024,
+          "Q1",
+          "华南",
+          6000.0
+        ],
+        [
+          2024,
+          "Q1",
+          "西南",
+          15000.0
+        ],
+        [
+          2024,
+          "Q2",
+          "华东",
+          106500.0
+        ],
+        [
+          2024,
+          "Q2",
+          "华北",
+          49000.0
+        ],
+        [
+          2024,
+          "Q2",
+          "华南",
+          149000.0
+        ],
+        [
+          2024,
+          "Q2",
+          "西南",
+          48000.0
+        ],
+        [
+          2024,
+          "Q3",
+          "华东",
+          24000.0
+        ],
+        [
+          2024,
+          "Q3",
+          "华北",
+          54000.0
+        ],
+        [
+          2024,
+          "Q3",
+          "西南",
+          18500.0
+        ],
+        [
+          2024,
+          "Q4",
+          "华东",
+          98500.0
+        ],
+        [
+          2024,
+          "Q4",
+          "华北",
+          70000.0
+        ],
+        [
+          2024,
+          "Q4",
+          "华南",
+          82000.0
+        ],
+        [
+          2024,
+          "Q4",
+          "西南",
+          6000.0
+        ],
+        [
+          2025,
+          "Q1",
+          "华东",
+          84000.0
+        ],
+        [
+          2025,
+          "Q1",
+          "华北",
+          121500.0
+        ],
+        [
+          2025,
+          "Q1",
+          "华南",
+          113000.0
+        ],
+        [
+          2025,
+          "Q1",
+          "西南",
+          24000.0
+        ],
+        [
+          2025,
+          "Q2",
+          "华东",
+          447000.0
+        ],
+        [
+          2025,
+          "Q2",
+          "华北",
+          45000.0
+        ],
+        [
+          2025,
+          "Q2",
+          "华南",
+          89000.0
+        ],
+        [
+          2025,
+          "Q3",
+          "华东",
+          74000.0
+        ],
+        [
+          2025,
+          "Q3",
+          "华北",
+          128000.0
+        ],
+        [
+          2025,
+          "Q3",
+          "华南",
+          136000.0
+        ],
+        [
+          2025,
+          "Q3",
+          "西南",
+          235500.0
+        ],
+        [
+          2025,
+          "Q4",
+          "华东",
+          100000.0
+        ],
+        [
+          2025,
+          "Q4",
+          "华北",
+          33500.0
+        ],
+        [
+          2025,
+          "Q4",
+          "华南",
+          7500.0
+        ],
+        [
+          2025,
+          "Q4",
+          "西南",
+          36000.0
+        ]
+      ]
+    },
+    "students_distinct_count": {
+      "kind": "scalar",
+      "value": 40
+    },
+    "students_top_class_avg": {
+      "kind": "scalar",
+      "value": "四班"
+    },
+    "students_math_avg": {
+      "kind": "scalar",
+      "value": 73.5
+    },
+    "students_top_student_total": {
+      "kind": "scalar",
+      "value": "S22"
+    },
+    "hr_top_dept_turnover": {
+      "kind": "scalar",
+      "value": "销售部"
+    },
+    "hr_overall_turnover": {
+      "kind": "scalar",
+      "value": 13.0
+    },
+    "hr_rd_avg_salary": {
+      "kind": "scalar",
+      "value": 18762.75
+    },
+    "equip_row_count": {
+      "kind": "scalar",
+      "value": 150
+    },
+    "equip_max_temp": {
+      "kind": "scalar",
+      "value": 93.5
+    },
+    "equip_alert_count": {
+      "kind": "scalar",
+      "value": 5
+    }
+  },
+  "case_count": 48
+}

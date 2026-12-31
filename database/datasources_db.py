@@ -52,6 +52,7 @@ class DatasourcesDB:
                     row_count INTEGER NOT NULL DEFAULT 0,
                     description TEXT NOT NULL DEFAULT '',
                     owner_user_id TEXT NOT NULL DEFAULT '',
+                    revision TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )
@@ -69,6 +70,12 @@ class DatasourcesDB:
                     "ALTER TABLE datasets ADD COLUMN display_name TEXT NOT NULL DEFAULT ''"
                 )
                 logger.info("DatasourcesDB: migrated datasets table — added display_name column")
+            # 迁移：为旧表补 revision 列（数据集内容哈希，上传/替换时生成，供版本与溯源校验）
+            if "revision" not in cols:
+                conn.execute(
+                    "ALTER TABLE datasets ADD COLUMN revision TEXT NOT NULL DEFAULT ''"
+                )
+                logger.info("DatasourcesDB: migrated datasets table — added revision column")
 
             # 迁移：旧表 name 带列级 UNIQUE 时，与多用户隔离冲突（跨用户同名触发 IntegrityError）。
             # SQLite 无法直接 DROP 列约束，需重建表去掉它（保留数据，联合唯一由下方
@@ -103,6 +110,7 @@ class DatasourcesDB:
                             row_count INTEGER NOT NULL DEFAULT 0,
                             description TEXT NOT NULL DEFAULT '',
                             owner_user_id TEXT NOT NULL DEFAULT '',
+                            revision TEXT NOT NULL DEFAULT '',
                             created_at TEXT NOT NULL,
                             updated_at TEXT NOT NULL
                         );
@@ -143,7 +151,7 @@ class DatasourcesDB:
     def add_dataset(self, name: str, source_type: str, file_path: str,
                     table_name: str, schema_json: str, row_count: int,
                     description: str = "", owner_user_id: str = "",
-                    display_name: str = "") -> dict:
+                    display_name: str = "", revision: str = "") -> dict:
         if not name or not _TABLE_NAME_RE.match(name):
             raise ValueError(f"非法数据集名: {name!r}")
         if not table_name or not _TABLE_NAME_RE.match(table_name):
@@ -154,10 +162,10 @@ class DatasourcesDB:
             with self._get_conn() as conn:
                 conn.execute(
                     """INSERT INTO datasets (id, name, display_name, source_type, file_path, table_name,
-                       schema_json, row_count, description, owner_user_id, created_at, updated_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                       schema_json, row_count, description, owner_user_id, revision, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (ds_id, name, display_name, source_type, file_path, table_name,
-                     schema_json, row_count, description, owner_user_id, now, now),
+                     schema_json, row_count, description, owner_user_id, revision, now, now),
                 )
                 conn.commit()
             logger.info(f"DatasourcesDB: added dataset '{name}' (display='{display_name}', owner={owner_user_id}, type={source_type}, rows={row_count})")
@@ -216,7 +224,7 @@ class DatasourcesDB:
         if not kwargs:
             return {"success": False, "error": "无更新字段"}
         allowed = {"source_type", "file_path", "table_name", "schema_json",
-                   "row_count", "description", "display_name"}
+                   "row_count", "description", "display_name", "revision"}
         updates = {k: v for k, v in kwargs.items() if k in allowed}
         if not updates:
             return {"success": False, "error": "无有效更新字段"}

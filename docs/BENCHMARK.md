@@ -1,6 +1,20 @@
 # 性能基准与 RAG 评估说明
 
-两个评估入口：**端到端性能基准**（`scripts/benchmark.py`）与 **RAG 质量评估**（`tests/rag_eval/`）。
+三个评估入口：**端到端性能基准**（`scripts/benchmark.py`）、**分析质量评测**
+（`tests/analysis_eval/` 离线 + `scripts/quality_eval.py` 真实模型）与 **RAG 质量评估**
+（`tests/rag_eval/`）。
+
+## 0. 分析质量评测（tests/analysis_eval + scripts/quality_eval.py）
+
+- 离线：`python -m pytest tests/analysis_eval -q`（默认收集，无网络，真实 DuckDB 执行
+  冻结 golden SQL + 独立 pandas oracle + 确定性 grader/指标聚合；48 题题库、观察项单独统计、
+  首个错误阶段定位）。
+- 真实模型（手动门控）：`python scripts/quality_eval.py --max-cases 5`（走 `/api/chat`，
+  固定数据 revision、模型/提示词 commit/采样参数与费用上限，报告写入 `logs/eval_runs/`；
+  与离线报告以 `mode` 字段区分）。`pytest -m analysis_eval` 为同等门控入口。
+- 指标口径：传输完成率、整题正确率、数字准确率与覆盖率（额外无依据数字单列）、校验效果
+  （注入错误检出/误拦/修复）、性能与费用（首个有效内容与完成 P50/P95、失败耗时、缺 METRICS
+  标未知）；无样本返回空值。详见 `tests/analysis_eval/README.md`。
 
 ---
 
@@ -50,7 +64,11 @@ python scripts/benchmark.py --max-queries 1 --iterations 1   # 冒烟：只跑 1
 
 - **P50/P95/P99**：线性插值分位数。注意：本系统的查询会触发完整分析流水线
   （LLM 多轮 + SQL + 图表），秒级延迟是 LLM 应用常态；对比时应固定模型、数据集与问题集。
-- **失败样本**：SSE 流中出现 `[ERROR]` 计为失败，脚本退出码 1。
+- **失败样本**：SSE 流中出现 `[ERROR]`、提前结束未收到 `[DONE]`、HTTP 非 200 或超时
+  均计为失败，脚本退出码 1，且失败耗时不混入成功分位数（单列 `failure_p50_s/failure_p95_s`）。
+- **统计版本（stats_version=2）**：成功 P50/P95/P99 仅统计传输完成请求；另报首个有效内容
+  `first_content_p50_s/p95_s`（排除心跳与进度事件）；缺失 `[METRICS]` 的请求 token/成本标
+  未知并计入 `metrics_unknown`；无样本时返回空值。
 - **多轮对比**：结果 JSON 含时间戳前的 `base_url/iterations` 元数据，多次运行可直接 diff
   观察 prompt/模型/参数调整带来的变化。
 - Token 为**会话累计值**（服务端按 session 聚合），基准脚本每轮独立 session，

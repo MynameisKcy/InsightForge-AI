@@ -3,7 +3,6 @@ import asyncio
 import contextvars
 import re as re_module
 import threading
-import traceback
 
 from utils.logger_handler import logger
 
@@ -57,7 +56,7 @@ async def _stream_with_heartbeat(sync_gen_factory, heartbeat: str, interval: flo
                     break
         except Exception as e:  # 线程内异常推回主协程
             error_box.append(e)
-            logger.error(f"_stream_with_heartbeat producer error: {e}\n{traceback.format_exc()}")
+            logger.error("SSE 生产线程出错 %s", type(e).__name__)
         finally:
             _enqueue("done", None)
 

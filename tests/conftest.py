@@ -22,13 +22,14 @@ def client() -> TestClient:
 
 
 @pytest.fixture
-def auth() -> dict:
+def auth(monkeypatch) -> dict:
     """真实注册+登录的用户：{"user_id", "account", "headers"}。"""
     account = f"t_{secrets.token_hex(4)}_{int(time.time() * 1000)}"
     reg = user_db_mod.user_db.register(account, "Test1234!")
     assert reg.get("success"), reg
     login = user_db_mod.user_db.login(account, "Test1234!")
     assert login.get("success"), login
+    monkeypatch.setenv("INSIGHTFORGE_MODEL_USER_IDS", login["user_id"])
     return {
         "user_id": login["user_id"],
         "account": account,

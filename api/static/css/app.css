@@ -696,6 +696,20 @@ body {
 }
 
 /* ── Step checklist (analysis progress, [STEP] SSE target) ── */
+/* Fact summary and provenance basis (B2) */
+.fact-summary { margin: 8px 0; }
+.fact-summary-card { border: 1px solid var(--color-rule-2); border-radius: 10px; padding: 10px 12px; background: var(--color-surface, rgba(255,255,255,0.03)); }
+.fact-summary-card.verified .fact-summary-badge { color: var(--color-accent-2, #2e9e6b); }
+.fact-summary-card.unverified .fact-summary-badge { color: var(--color-ink-3); }
+.fact-summary-badge { display: inline-block; font-size: 0.78em; padding: 1px 7px; border: 1px solid currentColor; border-radius: 999px; margin-right: 8px; }
+.fact-summary-text { display: inline; font-weight: 500; }
+.fact-summary-actions { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
+.fact-basis-btn { font-size: 0.84em; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--color-rule-2); background: transparent; color: var(--color-ink-2); cursor: pointer; }
+.fact-basis-btn:hover { border-color: var(--color-accent); color: var(--color-accent); }
+.fact-basis-panel { margin-top: 8px; padding: 8px 10px; border-left: 3px solid var(--color-accent); background: rgba(127,127,127,0.08); font-size: 0.88em; border-radius: 4px; }
+.fact-basis-text { margin-bottom: 4px; }
+.fact-basis-meta { color: var(--color-ink-3); font-size: 0.92em; }
+
 .step-progress {
   display: flex;
   flex-direction: column;
