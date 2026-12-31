@@ -14,6 +14,7 @@ schema 两条路径各自维护一份 sample 序列化（f23b010 只修了 uploa
 
 错误契约：DatasetServiceError(message, status_code)；路由层只做异常→HTTP 映射。
 """
+import hashlib
 import json
 import os
 import re as re_module
@@ -131,6 +132,8 @@ class DatasetService:
             description = _build_description(
                 display_name, load_result["row_count"], columns)
 
+            # 数据集版本：内容 SHA-256（上传/替换即变化），供评测核对与溯源关联数据版本
+            revision = hashlib.sha256(content).hexdigest()
             meta_result = self._meta().add_dataset(
                 name=table_name,
                 source_type=source_type,
@@ -141,6 +144,7 @@ class DatasetService:
                 description=description,
                 owner_user_id=user_id,
                 display_name=display_name,
+                revision=revision,
             )
             # 元数据写入失败（如 UNIQUE 冲突）：删除文件并明确报错，
             # 避免"上传报成功但侧边栏查不到"
@@ -157,6 +161,7 @@ class DatasetService:
                 "row_count": load_result["row_count"],
                 "columns": [c[0] for c in columns],
                 "sample": sample,
+                "revision": revision,
             }
         except DatasetServiceError:
             raise
@@ -208,6 +213,7 @@ class DatasetService:
                 "table_name": ds["table_name"],
                 "source_type": ds["source_type"],
                 "row_count": ds["row_count"],
+                "revision": ds.get("revision", ""),
                 "columns": [{"name": c[0], "type": c[1]} for c in columns],
                 "statistics": [
                     {"column": s[0], "type": s[1], "min": str(s[2]) if s[2] is not None else None,
@@ -226,6 +232,7 @@ class DatasetService:
                 "table_name": ds["table_name"],
                 "source_type": ds["source_type"],
                 "row_count": ds["row_count"],
+                "revision": ds.get("revision", ""),
                 "columns": json.loads(ds.get("schema_json", "[]")),
                 "note": "DuckDB 中未加载，显示的是缓存 schema",
             }
