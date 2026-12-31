@@ -7,8 +7,11 @@ import time
 
 import pandas as pd
 
+from agents.analysis_facts import CONFLICT, verify_sql_with_spec
+from agents.analysis_spec import AnalysisSpec, format_spec_directive
 from agents.base import BaseAgent
 from database.duckdb_manager import init_duckdb
+from utils.cancel_token import get_cancel_token
 from utils.logger_handler import logger
 from utils.tracing import get_tracer, record_exception, traced
 
@@ -86,22 +89,60 @@ class SQLAgent(BaseAgent):
         self.db = init_duckdb(user_id=user_id)
 
         if not task:
-            return {"error": "No task provided", "dataframe_json": "[]", "row_count": 0, "sql": ""}
+            return {"error": "No task provided", "dataframe_json": "[]", "row_count": 0,
+                    "sql": "", "attempts": 0, "semantic_repairs": 0, "checks": [],
+                    "budget_exhausted": False}
+
+        # 已确认分析口径（可选）：语义校验 + 有限修复，与执行错误共用最多 3 次执行预算，
+        # 其中语义修复最多 1 次。
+        spec_data = input_data.get("analysis_spec")
+        spec = AnalysisSpec.from_dict(spec_data) if isinstance(spec_data, dict) else spec_data
+        task_for_sql = task + (format_spec_directive(spec) if isinstance(spec, AnalysisSpec) else "")
 
         # 生成 SQL
         tracer = get_tracer()
         with traced("sql.generate", attrs={"sql.task_length": len(task)}) as gen_span:
-            sql = self._generate_sql(task, table_name, primary_table=primary_table)
+            sql = self._generate_sql(task_for_sql, table_name, primary_table=primary_table)
             gen_span.set_attribute("sql.has_joins", "JOIN" in sql.upper())
             gen_span.set_attribute("sql.length", len(sql))
         if not sql:
-            return {"error": "Failed to generate SQL", "dataframe_json": "[]", "row_count": 0, "sql": ""}
+            return {"error": "Failed to generate SQL", "dataframe_json": "[]", "row_count": 0,
+                    "sql": "", "attempts": 0, "semantic_repairs": 0, "checks": [],
+                    "budget_exhausted": False}
 
-        # 执行 SQL，失败则把错误回灌 LLM 重新生成并重试
-        max_retries = 2
+        # 执行 SQL；执行错误与语义修复纳入同一生成查询预算（最多 3 次执行）
+        max_executions = 3
+        executions = 0
+        semantic_repairs = 0
+        budget_exhausted = False
         current_sql = sql
         last_error = None
-        for attempt in range(max_retries + 1):
+        seen_signatures: set = set()
+        last_checks: list = []
+        last_semantic_checks: list = []
+        deadline_at = input_data.get("deadline_monotonic")
+        quota_check = input_data.get("quota_check")
+
+        def _retry_allowed() -> bool:
+            token = get_cancel_token()
+            if token is not None and token.cancelled:
+                return False
+            if deadline_at is not None and time.monotonic() >= float(deadline_at):
+                return False
+            if callable(quota_check):
+                try:
+                    if not quota_check():
+                        return False
+                except Exception:
+                    return False
+            return True
+
+        while executions < max_executions:
+            if executions > 0 and not _retry_allowed():
+                budget_exhausted = True
+                break
+            attempt = executions  # 0-based 执行序号
+            executions += 1
             # start_span（非 current）：Span 内不产生子 Span，仅需挂到当前父 Span 之下
             exec_span = tracer.start_span("sql.execute")
             _exec_ts = time.perf_counter()
@@ -111,22 +152,57 @@ class SQLAgent(BaseAgent):
                 exec_span.set_attribute("sql.rows_returned", len(df))
                 exec_span.set_attribute("status", "success")
                 logger.info(f"SQLAgent executed query (attempt {attempt}), got {len(df)} rows")
+
+                # 语义校验：受支持 SQL AST 与已确认口径逐项比对
+                semantic_checks = []
+                if isinstance(spec, AnalysisSpec):
+                    cols = self._table_columns(primary_table, table_name)
+                    semantic_checks = verify_sql_with_spec(
+                        current_sql, spec, col_names=cols, attempt=semantic_repairs)
+                last_semantic_checks = semantic_checks
+                conflicts = [c for c in semantic_checks if c.status == CONFLICT]
+                if conflicts and semantic_repairs < 1:
+                    if executions >= max_executions or not _retry_allowed():
+                        budget_exhausted = True
+                    else:
+                        semantic_repairs += 1
+                        diff_text = "；".join(c.reason for c in conflicts)
+                        fixed_sql = self._fix_sql(
+                            current_sql, diff_text, task_for_sql, table_name,
+                            primary_table=primary_table,
+                            semantic_diff=[c.to_dict() for c in conflicts],
+                        )
+                        if fixed_sql and fixed_sql.strip() != current_sql.strip():
+                            current_sql = fixed_sql
+                            continue
+                        budget_exhausted = True
                 return {
                     "sql": current_sql,
                     "dataframe_json": df.to_json(orient="records", force_ascii=False),
                     "row_count": len(df),
                     "error": None,
+                    "attempts": executions,
+                    "semantic_repairs": semantic_repairs,
+                    "checks": [c.to_dict() for c in semantic_checks],
+                    "budget_exhausted": budget_exhausted,
                 }
             except Exception as e:
                 last_error = e
                 record_exception(exec_span, e)
                 logger.error("SQL 执行失败，第 %s 次尝试 (%s)", attempt, type(e).__name__)
-                if attempt >= max_retries:
+                if executions >= max_executions:
+                    break
+                signature = (type(e).__name__, str(e), current_sql)
+                if signature in seen_signatures:
+                    break
+                seen_signatures.add(signature)
+                if not _retry_allowed():
+                    budget_exhausted = True
                     break
                 # 把错误信息回灌 LLM 重新生成 SQL
-                fixed_sql = self._fix_sql(current_sql, str(e), task, table_name,
+                fixed_sql = self._fix_sql(current_sql, str(e), task_for_sql, table_name,
                                           primary_table=primary_table)
-                if not fixed_sql or fixed_sql == current_sql:
+                if not fixed_sql or fixed_sql.strip() == current_sql.strip():
                     # LLM 未产出新 SQL，放弃
                     break
                 current_sql = fixed_sql
@@ -134,7 +210,32 @@ class SQLAgent(BaseAgent):
                 exec_span.set_attribute("duration_ms", round((time.perf_counter() - _exec_ts) * 1000, 1))
                 exec_span.end()
 
-        return {"error": str(last_error), "dataframe_json": "[]", "row_count": 0, "sql": current_sql}
+        checks_out = [c.to_dict() for c in last_semantic_checks] if last_semantic_checks else last_checks
+        return {
+            "error": str(last_error) if last_error else "SQL retry budget exhausted",
+            "dataframe_json": "[]", "row_count": 0, "sql": current_sql,
+            "attempts": executions, "semantic_repairs": semantic_repairs,
+            "checks": checks_out, "budget_exhausted": budget_exhausted,
+        }
+
+    def _table_columns(self, primary_table: str, table_name: str) -> list[str]:
+        """取用于语义校验的列名（scoped 主表优先）。"""
+        candidates = []
+        for t in (primary_table, table_name):
+            if t and t not in candidates:
+                candidates.append(t)
+        for t in candidates:
+            try:
+                from database.safety import safe_ident
+                rows = self.db.execute_fetchall(f"DESCRIBE {safe_ident(t)}")
+                if rows:
+                    return [r[0] for r in rows]
+            except Exception:
+                continue
+        try:
+            return list(self.db.get_table_names())
+        except Exception:
+            return []
 
     def _generate_sql(self, task: str, table_name: str = "", fix_hint: dict | None = None,
                       primary_table: str = "") -> str:
@@ -158,7 +259,17 @@ class SQLAgent(BaseAgent):
             schema=schema_text,
             primary_table_directive=primary_table_directive,
         )
-        if fix_hint:
+        if fix_hint and fix_hint.get("semantic_diff"):
+            diff_text = "\n".join(f"- {d.get('code')}: {d.get('reason')}"
+                                  for d in fix_hint["semantic_diff"])
+            user_content = (
+                f"之前生成的 SQL 与已确认分析口径不一致，请按口径修正后重新生成 SQL。\n"
+                f"用户需求：\n{task}\n\n"
+                f"之前生成的 SQL：\n```sql\n{fix_hint['sql']}\n```\n\n"
+                f"口径差异：\n{diff_text}\n\n"
+                f"请修正上述差异（补齐筛选条件/日期期间/保留两期聚合值），只输出修正后的 SQL 代码块。"
+            )
+        elif fix_hint:
             user_content = (
                 f"之前生成的 SQL 执行失败，请根据错误信息修正后重新生成 SQL。\n"
                 f"用户需求：\n{task}\n\n"
@@ -195,18 +306,18 @@ class SQLAgent(BaseAgent):
         return text.strip()
 
     def _fix_sql(self, sql: str, error_msg: str, task: str, table_name: str,
-                primary_table: str = "") -> str:
-        """把错误信息 + 原 SQL + 原 task 回灌 LLM，重新生成修正后的 SQL。
+                primary_table: str = "", semantic_diff: list[dict] | None = None) -> str:
+        """把错误信息/口径差异 + 原 SQL + 原 task 回灌 LLM，重新生成修正后的 SQL。
 
         若 LLM 未产出新 SQL 或返回与原 SQL 相同，则返回空串表示放弃。
         primary_table 透传到 _generate_sql，确保重试用同一份 scoped schema/指令。
         """
-        if not error_msg:
+        if not error_msg and not semantic_diff:
             return ""
         try:
             fixed = self._generate_sql(
                 task, table_name,
-                fix_hint={"sql": sql, "error": error_msg},
+                fix_hint={"sql": sql, "error": error_msg, "semantic_diff": semantic_diff or []},
                 primary_table=primary_table,
             )
         except Exception as e:

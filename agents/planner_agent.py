@@ -505,6 +505,13 @@ class PlannerAgent(BaseAgent):
             "success": pctx.success,
             "task_id": rec.id if rec is not None else None,
             "goal_check": goal_check,
+            # 事实与校验（B1/B2）：服务端渲染摘要与自由文本分开展示
+            "analysis_spec": pctx.analysis_spec,
+            "facts": pctx.facts,
+            "checks": pctx.checks,
+            "fact_summary": pctx.fact_summary,
+            "fact_published": pctx.fact_published,
+            "clarification": pctx.clarification,
         }
 
     def _format_history(self, history: list[dict]) -> str:
@@ -633,6 +640,12 @@ class PlannerAgent(BaseAgent):
                 "csv_path": ctx.csv_path,
             },
             "success": pctx.success,
+            "analysis_spec": pctx.analysis_spec,
+            "facts": pctx.facts,
+            "checks": pctx.checks,
+            "fact_summary": pctx.fact_summary,
+            "fact_published": pctx.fact_published,
+            "clarification": pctx.clarification,
         }
         yield ("done", final_result)
 
@@ -873,13 +886,35 @@ class PlannerAgent(BaseAgent):
         })
 
     def _run_sql(self, task: str, pctx: PipelineContext, ctx: "RequestContext") -> None:
-        """执行 SQL 查询（按 ctx.user_id 隔离数据层）。"""
+        """执行 SQL 查询（按 ctx.user_id 隔离数据层）+ 已确认口径的事实校验。"""
+        from agents.analysis_facts import (
+            build_facts_and_checks,
+            build_spec_for_query,
+            fact_blocking_enabled,
+            lookup_dataset_revision,
+        )
+        spec = None
+        clarification = ""
+        try:
+            # 结合用户原话 + 当前表语义生成口径；多个日期列/金额口径歧义时澄清
+            spec, clarification = build_spec_for_query(
+                ctx.query or task, ctx.user_id, ctx.primary_table)
+        except Exception as e:
+            logger.warning(f"AnalysisSpec parse failed: {e}")
+        if clarification:
+            pctx.clarification = clarification
+            pctx.fact_summary = {"text": clarification, "facts": [], "verified": False,
+                                 "clarification": True}
+        if spec is not None:
+            pctx.analysis_spec = spec.to_dict()
+
         result = self.sql_agent.run({
             "task": task,
             "user_id": ctx.user_id,
             # 主表名（DataResolver 选出）下传到 SQLAgent，让 get_enhanced_schema_text
             # 只暴露该表到 LLM prompt，避免同 user 其它数据集被意外 JOIN 污染。
             "primary_table": ctx.primary_table,
+            "analysis_spec": pctx.analysis_spec,
         })
         pctx.sql_result = result
         # SQLAgent 成功时返回 {"error": None, ...}，失败时 {"error": "msg", ...}。
@@ -887,6 +922,40 @@ class PlannerAgent(BaseAgent):
         # 不能用 "error" not in result（恒为 False，导致 dataframe_json 永不赋值）。
         if not result.get("error"):
             pctx.dataframe_json = result.get("dataframe_json", "[]")
+            if spec is not None:
+                try:
+                    from database.duckdb_manager import init_duckdb
+                    db = init_duckdb(user_id=ctx.user_id)
+                    table = ctx.primary_table or getattr(db, "table_name", "") or spec.table
+                    current_rev = lookup_dataset_revision(ctx.user_id, table)
+                    verdict = build_facts_and_checks(
+                        spec,
+                        sql=result.get("sql", ""),
+                        sql_result=result,
+                        db=db,
+                        table=table,
+                        current_revision=current_rev or None,
+                        attempt=int(result.get("semantic_repairs", 0) or 0),
+                        enforce=fact_blocking_enabled(),
+                    )
+                    pctx.facts = [fd.to_dict() for fd in verdict.get("facts", [])]
+                    pctx.checks.extend(verdict.get("checks", []))
+                    summary = verdict.get("summary") or {}
+                    if verdict.get("blocked"):
+                        # 冲突样本不标"已核验"（旁路阶段仍保留摘要但去掉可信标识）
+                        summary = {**summary, "verified": False}
+                    pctx.fact_summary = summary
+                    pctx.fact_published = bool(verdict.get("published")) and bool(
+                        summary.get("verified"))
+                    if verdict.get("blocked") and fact_blocking_enabled():
+                        pctx.errors.append("事实校验存在冲突，已阻止对应事实发布")
+                except Exception as e:
+                    logger.warning(f"Fact verification failed: {e}")
+                    pctx.checks.append({
+                        "code": "fact_verification_error", "scope": "fact",
+                        "status": "unverifiable", "fact_ids": [], "reason": str(e),
+                        "repair_target": "", "attempt": 0,
+                    })
         else:
             # 失败必须如实标记（此前不追加 errors → success 恒 True，工具路径
             # 与任务终态全被误导为成功）。报告仍照常生成（ReportAgent 渲染
@@ -943,9 +1012,9 @@ class PlannerAgent(BaseAgent):
         })
 
     def _run_report(self, task: str, pctx: PipelineContext, ctx: "RequestContext") -> None:
-        """生成报告。"""
+        """生成报告；有核验事实时以事实 ID 引用数值并由程序渲染/校验。"""
         charts = pctx.charts
-        pctx.report_result = self.report_agent.run({
+        result = self.report_agent.run({
             "task": task,
             "sql_result": pctx.sql_result or {},
             "trend_result": pctx.trend_result or {},
@@ -954,8 +1023,46 @@ class PlannerAgent(BaseAgent):
             "charts": charts,
             "title": pctx.title or task,
         })
+        pctx.report_result = result
+        if pctx.facts and pctx.analysis_spec:
+            try:
+                from agents.analysis_facts import facts_to_models, finalize_report
+                from agents.analysis_spec import AnalysisSpec
+                spec = AnalysisSpec.from_dict(pctx.analysis_spec)
+                facts = facts_to_models(pctx.facts)
+                fin = finalize_report(result.get("markdown", ""), spec, facts)
+                pctx.checks.extend(fin.get("checks", []))
+                updated = dict(result)
+                updated["markdown"] = fin["markdown"]
+                updated["fact_summary"] = pctx.fact_summary
+                updated["report_fallback"] = bool(fin.get("fallback"))
+                updated["verified"] = bool(pctx.fact_published)
+                pctx.report_result = updated
+                # 程序渲染摘要也经 progress 通道下发（与自由文本分开展示）
+                self._emit_progress("fact_summary", {
+                    "text": (pctx.fact_summary or {}).get("text", ""),
+                    "facts": (pctx.fact_summary or {}).get("facts", []),
+                    "verified": bool(pctx.fact_published),
+                    "fallback": bool(fin.get("fallback")),
+                })
+            except Exception as e:
+                logger.warning(f"Report fact verification failed: {e}")
+                pctx.checks.append({
+                    "code": "report_verification_error", "scope": "report",
+                    "status": "unverifiable", "fact_ids": [], "reason": str(e),
+                    "repair_target": "", "attempt": 0,
+                })
 
     def _run_export(self, task: str, pctx: PipelineContext, ctx: "RequestContext") -> None:
+        """导出报告（事实校验冲突且启用拦截时禁止导出）。"""
+        from agents.analysis_facts import fact_blocking_enabled
+        if (fact_blocking_enabled() and pctx.analysis_spec
+                and pctx.fact_summary is not None and not pctx.fact_published):
+            pctx.export_result = {"error": "数值校验存在未解决冲突，禁止导出", "files": []}
+            return
+        self._run_export_inner(task, pctx, ctx)
+
+    def _run_export_inner(self, task: str, pctx: PipelineContext, ctx: "RequestContext") -> None:
         """导出报告。
 
         导出格式按用户原始请求（ctx.query）解析：用户显式提到 Word/PDF/HTML/Markdown
