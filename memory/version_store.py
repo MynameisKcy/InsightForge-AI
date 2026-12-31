@@ -21,6 +21,7 @@ _versions_root: str | None = None  # 测试接缝
 
 MAX_VERSIONS_PER_SESSION = 20
 MAX_AGE_DAYS = 30
+CALC_VERSION = "facts-v1"  # 计算版本：变更计算逻辑时递增，使旧版本结构化结果不再被复用
 
 
 def set_versions_root(path: str | None) -> None:
@@ -107,6 +108,8 @@ def create_version(
     while os.path.exists(_version_path(owner, ver_id)):
         time.sleep(0.001)
         ver_id = new_version_id()
+    view_data = dict(view or {})
+    view_data.setdefault("calc_version", CALC_VERSION)
     version = {
         "id": ver_id,
         "parent_id": parent_id or "",
@@ -115,7 +118,7 @@ def create_version(
         "spec": spec or {},
         "facts": facts or [],
         "checks": checks or [],
-        "view": view or {},
+        "view": view_data,
         "created_at": created_at or _now_iso(),
         "user_id": owner,
         "basis_available": True,

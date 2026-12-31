@@ -42,6 +42,9 @@ class PipelineContext:
     fact_published: bool = False
     clarification: str = ""
 
+    # ── 调度与观测指标（D）：排队/首内容/SQL 尝试/复算/重复调用/并发模式 ──
+    run_metrics: dict = field(default_factory=dict)
+
     # ── WorkflowRunner 执行边界（#3）：请求级 journal 与结果缓存 ──
     # journal: 每次 LLM 执行边界调用的记录 [{label, phase, status, duration_ms, error, at}]，
     #          P1 TaskRecord 持久化的数据源；stage_cache: 请求内结果缓存
