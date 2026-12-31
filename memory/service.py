@@ -61,9 +61,7 @@ class MemoryService:
 
         # 注入按用户的 summarizer 工厂，使 short_term 和 recall 模块的懒加载
         # ConversationSummarizer 用正确用户的 llm_callable，不再自行导入 BaseAgent。
-        set_summarizer_factory(
-            lambda uid: ConversationSummarizer(llm_factory(uid))
-        )
+        set_summarizer_factory(lambda uid: ConversationSummarizer(llm_factory(uid)))
 
     # ── 公开接口 ──
 
@@ -189,10 +187,11 @@ class MemoryService:
         except Exception as e:
             logger.warning(f"delete session memory embedding failed: {e}")
         try:
-            from memory.version_store import delete_session_versions
-            delete_session_versions(user_id, session_id)
+            from memory.version_store import delete_session_data
+
+            delete_session_data(user_id, session_id)
         except Exception as e:
-            logger.warning(f"delete session analysis versions failed: {e}")
+            logger.warning(f"delete session analysis data failed: {e}")
 
     # ── 内部方法 ──
 
