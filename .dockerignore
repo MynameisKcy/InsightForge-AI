@@ -31,7 +31,7 @@ openspec/
 # ── 文档与规范（运行不需要）──
 docs/
 *.md
-!agent/README.md
+!requirements.txt
 
 # ── Python 缓存 ──
 __pycache__/
@@ -41,7 +41,13 @@ __pycache__/
 .ruff_cache/
 
 # ── 测试（镜像只跑服务）──
-agent/tests/
+tests/
+**/tests/
+.superpowers/
+**/.claude/
+**/.codex/
+**/.agents/
+**/*settings.local.json
 
 # ── 本机临时/杂项 ──
 tmp-kaleido/

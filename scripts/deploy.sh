@@ -19,8 +19,8 @@ fi
 echo "首次注册在受信环境临时设置 INSIGHTFORGE_ALLOW_REGISTRATION=true，建号后关闭注册。"
 echo "通过 /api/me 查看 user_id，填入 INSIGHTFORGE_MODEL_USER_IDS 后重启，以授权模型调用。"
 if ! grep -Eq "^INSIGHTFORGE_SETTINGS_KEY=.+" .env && [ -z "${INSIGHTFORGE_SETTINGS_KEY:-}" ]; then
-    echo "请先设置 INSIGHTFORGE_SETTINGS_KEY 并安全保管，已有部署需要沿用原有加密密钥。"
-    exit 1
+    echo "⚠️  未检测到 INSIGHTFORGE_SETTINGS_KEY：容器将自动生成该密钥。"
+    echo "   为避免重建容器后无法解密已有用户配置，建议将密钥写入 .env 并妥善保管。"
 fi
 
 # ── 构建并启动应用──
