@@ -62,6 +62,7 @@ docs/plans/
 scripts/*
 !scripts/deploy.sh
 !scripts/benchmark.py
+!scripts/quality_eval.py
 !scripts/check_sensitive_paths.py
 claude.md
 
