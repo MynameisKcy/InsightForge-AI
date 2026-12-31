@@ -1,6 +1,8 @@
 """数据分析与报告导出：/api/analysis（ADR-0001 已弃用）、/api/report/export。"""
 import os
 import re
+import threading
+from contextlib import contextmanager
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -11,14 +13,31 @@ from api.auth import require_auth
 from api.errors import error_response
 from api.serialization import _normalize_paths, _sanitize_result
 from memory.version_store import (
+    create_version,
+    current_version,
+    get_change_request,
     get_version,
     invalidate_dataset,
     record_version_from_result,
+    save_change_request,
 )
 from utils.logger_handler import logger
 from utils.report_paths import WEB_REPORTS_PREFIX, is_chart_artifact, owned_artifact
 
 router = APIRouter()
+
+# 本地单实例：按 (用户, 会话) 串行化"基线校验 + 版本提交"，迟到结果不得覆盖新版
+_commit_locks: dict[tuple[str, str], threading.Lock] = {}
+_commit_locks_guard = threading.Lock()
+
+
+@contextmanager
+def _commit_lock(user_id: str, session_id: str):
+    key = (user_id, session_id)
+    with _commit_locks_guard:
+        lock = _commit_locks.setdefault(key, threading.Lock())
+    with lock:
+        yield
 
 _EXPORT_FORMATS = {"md", "docx", "pdf", "html"}
 
@@ -104,6 +123,119 @@ async def api_analysis(request: Request, user=Depends(require_model_access)):
     except Exception as e:
         logger.error("请求处理失败 %s", type(e).__name__)
         return error_response("请求处理失败，请稍后重试", 500)
+
+
+@router.post("/api/analysis/versions/{version_id}/changes")
+async def api_version_changes(version_id: str, request: Request,
+                              user=Depends(require_auth)):
+    """多轮变更：白名单变更项 + request_id 幂等 + 基线过期 409 + 迟到结果不推进版本。"""
+    from agents.analysis_changes import (
+        ChangeError,
+        apply_version_changes,
+        normalize_changes,
+        parse_natural_change,
+        validate_revision,
+    )
+    from agents.analysis_spec import AnalysisSpec
+
+    body = await request.json()
+    user_id = user["user_id"]
+    request_id = str(body.get("request_id") or "").strip()
+    if not request_id:
+        return error_response("request_id is required", 400)
+    if len(request_id) > 128:
+        return error_response("request_id 过长", 400)
+
+    # 重复 request_id 返回已有结果（幂等；在解析基线与执行前短路）
+    existing = get_change_request(user_id, request_id)
+    if existing is not None:
+        resp = dict(existing)
+        resp["reused"] = True
+        return JSONResponse(content=resp)
+
+    base = get_version(user_id, version_id)
+    if base is None:
+        return error_response("分析版本不存在", 404)
+    session_id = str(body.get("session_id") or "").strip()
+    if session_id and session_id != base.get("session_id"):
+        return error_response("分析版本不存在", 404)
+    session_id = base.get("session_id") or session_id
+    base_version_id = str(body.get("base_version_id") or version_id).strip()
+    if base_version_id != base["id"]:
+        return error_response("基线版本不匹配", 409)
+
+    # 基线过期：会话当前版本已推进 → 409，提示选当前版本或从历史版本另开分支
+    latest = current_version(user_id, session_id)
+    if latest is not None and latest["id"] != base["id"]:
+        return error_response("基线已过期，请选择当前版本或从历史版本另开分支", 409)
+
+    raw_changes = body.get("changes")
+    if raw_changes is None and body.get("query"):
+        changes, clarification = parse_natural_change(str(body["query"]), base)
+        if clarification:
+            return error_response(clarification, 400)
+    else:
+        try:
+            changes = normalize_changes(raw_changes)
+        except ChangeError as e:
+            return error_response(e.message, e.status_code)
+        if not changes:
+            return error_response("缺少变更项", 400)
+
+    try:
+        outcome = apply_version_changes(user_id, base, changes)
+    except ChangeError as e:
+        return error_response(e.message, e.status_code)
+    except Exception as e:
+        logger.error("变更处理失败 %s", type(e).__name__)
+        return error_response("变更处理失败，请稍后重试", 500)
+
+    if outcome.get("no_version"):
+        resp = {
+            "success": True, "request_id": request_id, "reused": False,
+            "version_id": outcome["version_id"],
+            "parent_id": outcome.get("parent_id", ""),
+            "session_id": session_id,
+            "export": outcome["export"],
+            "summary": outcome["summary"],
+            "recomputed": outcome["recomputed"],
+        }
+        save_change_request(user_id, request_id, resp)
+        return JSONResponse(content=resp)
+
+    with _commit_lock(user_id, session_id):
+        # 迟到结果：计算期间其他请求已推进当前版本 → 不创建、不覆盖
+        latest2 = current_version(user_id, session_id)
+        if latest2 is not None and latest2["id"] != base["id"]:
+            return error_response("基线已过期，请选择当前版本或从历史版本另开分支", 409)
+        # 发布前再次校验数据版本（读取前校验已在 apply 内完成）
+        try:
+            validate_revision(user_id, AnalysisSpec.from_dict(outcome["spec"]))
+        except ChangeError as e:
+            return error_response(e.message, e.status_code)
+        version = create_version(
+            owner=user_id, session_id=session_id,
+            task_id=base.get("task_id", ""),
+            spec=outcome["spec"], facts=outcome["facts"],
+            checks=outcome["checks"], view=outcome["view"],
+            parent_id=base["id"],
+        )
+        resp = {
+            "success": True, "request_id": request_id, "reused": False,
+            "version_id": version["id"], "parent_id": base["id"],
+            "session_id": session_id,
+            "spec": outcome["spec"], "facts": outcome["facts"],
+            "checks": outcome["checks"], "view": outcome["view"],
+            "summary": outcome["summary"], "fact_summary": outcome["summary"],
+            "recomputed": outcome["recomputed"],
+        }
+        if outcome.get("chart"):
+            resp["chart"] = outcome["chart"]
+        if outcome.get("reverted_from"):
+            resp["reverted_from"] = outcome["reverted_from"]
+            resp["data_version"] = outcome.get("data_version", "")
+        save_change_request(user_id, request_id, resp)
+        return JSONResponse(content=resp)
 
 
 @router.get("/api/analysis/versions/{version_id}/facts/{fact_id}")

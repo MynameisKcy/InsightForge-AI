@@ -245,6 +245,47 @@ def invalidate_dataset(owner: str, dataset_id: str = "", table: str = "") -> int
     return changed
 
 
+def current_version(owner: str, session_id: str) -> dict | None:
+    """会话当前版本 = 最新创建的版本（失败/取消/迟到结果不推进）。"""
+    versions = list_versions(owner, session_id)
+    return versions[0] if versions else None
+
+
+def _change_request_path(owner: str, request_id: str) -> str:
+    import hashlib
+    digest = hashlib.sha256(request_id.encode("utf-8")).hexdigest()
+    directory = os.path.join(_owner_dir(owner), "_requests")
+    os.makedirs(directory, exist_ok=True)
+    return os.path.join(directory, f"{digest}.json")
+
+
+def get_change_request(owner: str, request_id: str) -> dict | None:
+    """重复 request_id 幂等：返回已有变更结果。"""
+    if not request_id:
+        return None
+    try:
+        path = _change_request_path(owner, request_id)
+    except ValueError:
+        return None
+    if not os.path.isfile(path):
+        return None
+    data = _read_file(path)
+    if not data or data.get("request_id") != request_id:
+        return None
+    return data.get("response")
+
+
+def save_change_request(owner: str, request_id: str, response: dict) -> None:
+    if not request_id:
+        return
+    path = _change_request_path(owner, request_id)
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"request_id": request_id, "response": response}, f,
+                  ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
+
+
 def record_version_from_result(owner: str, session_id: str, result: dict, *,
                                parent_id: str = "") -> dict:
     """从 PlannerAgent.run 结果创建版本（失败/无核验事实时按规则裁剪）。"""
@@ -257,6 +298,8 @@ def record_version_from_result(owner: str, session_id: str, result: dict, *,
         "title": result.get("title", ""),
         "verified": bool((result.get("fact_summary") or {}).get("verified")),
         "report_fallback": bool(report.get("report_fallback", False)),
+        "report_markdown": report.get("markdown", ""),
+        "fact_summary": result.get("fact_summary") or {},
     }
     return create_version(
         owner=owner,
